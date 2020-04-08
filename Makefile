@@ -1,8 +1,9 @@
 BIN = selfie
 OBJ = selfie.o
 
-CFLAGS = -Wall -std=c99 -fsanitize=undefined
-LDFLAGS = -fsanitize=undefined
+SAN = -fsanitize=undefined # address kind of does not work here...
+CFLAGS += -g -std=c99 -Wall --pedantic -D_DEFAULT_SOURCE $(SAN)
+LDFLAGS += -g $(SAN)
 
 all: $(BIN)
 

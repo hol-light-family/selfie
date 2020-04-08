@@ -4,8 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <asm/prctl.h>
 #include <fcntl.h>
 #include <linux/elf.h>
+#include <linux/unistd.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -13,34 +16,49 @@
 #define PAGESZ 0x1000
 
 enum {
-	Pread  = 1,
-	Pwrite = 2,
-	Pexec  = 4,
-	Ppriv  = 8,
+	Fread  = 1,
+	Fwrite = 2,
+	Fexec  = 4,
+	Fpriv  = 8,
+	Fvdso  = 16,
 };
 
 typedef struct {
 	uint64_t beg;
 	uint64_t end;
-	int perm;
+	int flags;
 } Line;
 
 static char zero[PAGESZ];
-static char maps[8192];
+static char maps[4*PAGESZ];
 static size_t mapssz;
+static uint64_t fsreg;
+
+/* variables used to persist data in
+ * the selfie image */
+static uint64_t stkmap;
+static uint64_t stkptr;
+static void *brkptr;
 
 static int
-readmaps(pid_t pid)
+readmaps()
 {
-	int fd, rd;
+	int fd, rd, n;
 
-	sprintf(maps, "/proc/%d/maps", (int)pid);
-	if ((fd = open(maps, O_RDONLY)) < 0)
+	if ((fd = open("/proc/self/maps", O_RDONLY)) < 0)
 		return -1;
-	rd = read(fd, maps, sizeof maps - 1);
+	rd = 0;
+	do {
+		n = read(fd, maps+rd, sizeof maps - rd);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			close(fd);
+			return -1;
+		}
+		rd += n;
+	} while (n);
 	close(fd);
-	if (rd < 0)
-		return -1;
 	if (rd == sizeof maps) {
 		errno = ENOMEM;
 		return -1;
@@ -66,50 +84,55 @@ mapsit(void (*f)(void *, Line), void *data)
 		ptr += n;
 		if (ptr > end-4)
 			return;
-		l.perm = 0;
+		l.flags = 0;
 		if (*ptr++ != '-')
-			l.perm |= Pread;
+			l.flags |= Fread;
 		if (*ptr++ != '-')
-			l.perm |= Pwrite;
+			l.flags |= Fwrite;
 		if (*ptr++ != '-')
-			l.perm |= Pexec;
+			l.flags |= Fexec;
 		if (*ptr++ != 's')
-			l.perm |= Ppriv;
-		f(data, l);
+			l.flags |= Fpriv;
 		ptr = strchr(ptr, '\n');
 		if (!ptr)
 			return;
+		if (ptr >= maps+6)
+		if (strncmp(ptr-6, "[vvar]", 6) == 0
+		|| strncmp(ptr-6, "[vdso]", 6) == 0)
+			l.flags |= Fvdso;
+		f(data, l);
 		ptr++;
 	}
 }
 
 static void
-printline(void *data, Line l)
-{
-	char tab[] = {
-		[0] = '-',
-		[Pread] = 'r', [Pwrite] = 'w',
-		[Pexec] = 'x', [Ppriv] = 'p'
-	};
-	printf("%"PRIx64"-%"PRIx64" ", l.beg, l.end);
-	printf("%c%c", tab[l.perm&Pread], tab[l.perm&Pwrite]);
-	printf("%c%c\n", tab[l.perm&Pexec], tab[l.perm&Ppriv]);
-}
-
-static void
-start()
+resume()
 {
 	/* called when resuming */
-	__asm__ __volatile__("rdtsc":);
-	puts("Resumed!");
-	exit(0);
+	/* fs is used for dynamic loading, restore it
+	 * before anything else */
+	__asm__ volatile(
+		"syscall"
+		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
+		: "rcx", "r11", "memory");
+	exit(10);
+	/* brk(brkptr); */
+}
+
+static int
+noread(int flags)
+{
+	return !(flags & Fread) || (flags & Fvdso);
 }
 
 static void
 countmaps(void *pnmaps, Line l)
 {
-	if (l.perm & Pread)
-		++*(int *)pnmaps;
+	if (noread(l.flags))
+		return;
+	++*(int *)pnmaps;
+	if (l.beg <= stkptr && stkptr <= l.end)
+		stkmap = l.beg;
 }
 
 static int
@@ -145,15 +168,15 @@ dumpphdr(void *data, Line l)
 	State *s;
 
 	s = data;
-	if (s->failed || !(l.perm & Pread))
+	if (s->failed || noread(l.flags))
 		return;
 
 	phdr = (Elf64_Phdr){0};
 	phdr.p_type = PT_LOAD;
 	phdr.p_flags = PF_R;
-	if (l.perm & Pwrite)
+	if (l.flags & Fwrite)
 		phdr.p_flags |= PF_W;
-	if (l.perm & Pexec)
+	if (l.flags & Fexec)
 		phdr.p_flags |= PF_X;
 	s->offset = (s->offset + PAGESZ-1) & -PAGESZ;
 	phdr.p_offset = s->offset;
@@ -174,10 +197,10 @@ dumpmap(void *data, Line l)
 	int align;
 
 	s = data;
-	if (s->failed || !(l.perm & Pread))
+	if (s->failed || noread(l.flags))
 		return;
 
-	align = PAGESZ-1 - (s->offset-1) % PAGESZ;
+	align = -s->offset % PAGESZ;
 	s->offset += align + (l.end - l.beg);
 	if (dump(s->fd, zero, align) < 0
 	|| dump(s->fd, (void *)l.beg, l.end - l.beg) < 0)
@@ -200,7 +223,7 @@ dumpelf(int fd)
 	hdr.e_type = ET_EXEC;
 	hdr.e_machine = EM_X86_64;
 	hdr.e_version = EV_CURRENT;
-	hdr.e_entry = (uint64_t)&start;
+	hdr.e_entry = (uint64_t)&resume;
 	hdr.e_phoff = sizeof(Elf64_Ehdr);
 	hdr.e_ehsize = sizeof(Elf64_Ehdr);
 	hdr.e_phentsize = sizeof(Elf64_Phdr);
@@ -219,22 +242,32 @@ dumpelf(int fd)
 }
 
 int
+selfie(int fd)
+{
+	__asm__ volatile("movq %%rbp, %0" : "=r"(stkptr));
+	brkptr = sbrk(0);
+	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
+		return -1;
+
+	return dumpelf(fd);
+}
+
+int
 main()
 {
 	int fd;
 
-	if (readmaps(getpid()) < 0) {
+	if (readmaps() < 0) {
 		perror("readmaps");
 		return 1;
 	}
-	if (1) mapsit(printline, 0);
-
+	dump(1, maps, mapssz);
 	fd = open("snap", O_CREAT|O_WRONLY, 0755);
 	if (fd < 0) {
 		perror("open");
 		return 1;
 	}
-	if (dumpelf(fd) < 0) {
+	if (selfie(fd) < 0) {
 		perror("dumpelf");
 		return 1;
 	}
