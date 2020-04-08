@@ -1,0 +1,9 @@
+Reading material:
+  - GCC constraints of x86; it's so annoying to google!
+    https://github.com/gcc-mirror/gcc/blob/master/gcc/config/i386/constraints.md
+  - How programs get run: ELF binaries
+    https://lwn.net/Articles/631631/
+  - QCC can generate nice ELF binaries
+    https://c9x.me/qcc/
+  - There are special cases for vDSO maps (see noread())
+    https://lwn.net/Articles/615809/
