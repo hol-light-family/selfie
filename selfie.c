@@ -9,7 +9,9 @@
 #include <linux/elf.h>
 #include <linux/unistd.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -36,7 +38,6 @@ static uint64_t fsreg;
 
 /* variables used to persist data in
  * the selfie image */
-static uint64_t stkmap;
 static uint64_t stkptr;
 static void *brkptr;
 
@@ -105,20 +106,6 @@ mapsit(void (*f)(void *, Line), void *data)
 	}
 }
 
-static void
-resume()
-{
-	/* called when resuming */
-	/* fs is used for dynamic loading, restore it
-	 * before anything else */
-	__asm__ volatile(
-		"syscall"
-		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
-		: "rcx", "r11", "memory");
-	exit(10);
-	/* brk(brkptr); */
-}
-
 static int
 noread(int flags)
 {
@@ -131,8 +118,6 @@ countmaps(void *pnmaps, Line l)
 	if (noread(l.flags))
 		return;
 	++*(int *)pnmaps;
-	if (l.beg <= stkptr && stkptr <= l.end)
-		stkmap = l.beg;
 }
 
 static int
@@ -165,6 +150,7 @@ static void
 dumpphdr(void *data, Line l)
 {
 	Elf64_Phdr phdr;
+	struct rlimit rlim;
 	State *s;
 
 	s = data;
@@ -185,6 +171,12 @@ dumpphdr(void *data, Line l)
 	phdr.p_paddr = l.beg;
 	phdr.p_filesz = l.end - l.beg;
 	phdr.p_memsz = phdr.p_filesz;
+	if (l.beg <= stkptr && stkptr <= l.end
+	&& getrlimit(RLIMIT_STACK, &rlim) == 0) {
+		/* FIXME: that does not seem to work */
+		phdr.p_flags &= ~PF_X;
+		phdr.p_memsz = rlim.rlim_cur;
+	}
 	phdr.p_align = PAGESZ;
 	if (dump(s->fd, &phdr, sizeof phdr) < 0)
 		s->failed = 1;
@@ -206,6 +198,8 @@ dumpmap(void *data, Line l)
 	|| dump(s->fd, (void *)l.beg, l.end - l.beg) < 0)
 		s->failed = 1;
 }
+
+static void resume(void);
 
 static int
 dumpelf(int fd)
@@ -241,15 +235,54 @@ dumpelf(int fd)
 	return s.failed ? -1 : 0;
 }
 
+static int
+backtostack()
+{
+	__asm__ volatile("mov %0, %%rsp" :: "r"(stkptr));
+	return 1; /* returns to selfie()'s call */
+}
+
+static void
+resume()
+{
+	/* called when resuming */
+	/* fs is used for dynamic loading, restore it
+	 * before anything else */
+	__asm__ volatile(
+		"syscall"
+		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
+		: "rcx", "r11", "memory");
+	brk(brkptr); /* not sure that can lower it enough */
+#if 0
+	printf("pid: %d\n", (int)getpid());
+	sleep(100);
+#endif
+	backtostack();
+}
+
 int
 selfie(int fd)
 {
+	/* amazingly, arch_prctl(2) recommends declaring
+	 * the prototype when needed!... */
+	extern int arch_prctl(int, uint64_t *);
+
 	__asm__ volatile("movq %%rbp, %0" : "=r"(stkptr));
 	brkptr = sbrk(0);
 	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
 		return -1;
 
 	return dumpelf(fd);
+}
+
+int
+stacktest(int n)
+{
+	char pad[PAGESZ];
+
+	if (n == 0)
+		return 1;
+	return stacktest(n-1);
 }
 
 int
@@ -261,16 +294,24 @@ main()
 		perror("readmaps");
 		return 1;
 	}
-	dump(1, maps, mapssz);
+	/* dump(1, maps, mapssz); */
 	fd = open("snap", O_CREAT|O_WRONLY, 0755);
 	if (fd < 0) {
 		perror("open");
 		return 1;
 	}
-	if (selfie(fd) < 0) {
+	switch (selfie(fd)) {
+	case -1:
 		perror("dumpelf");
 		return 1;
+	case 0:
+		puts("snapped selfie");
+		break;
+	case 1:
+		puts("back from selfie!");
+		break;
 	}
-
+	/* the stack test fails in the snapshot :( */
+	/* stacktest(40); */
 	return 0;
 }
