@@ -1,4 +1,24 @@
-Reading material:
+## Notes
+
+vDSO is not properly preserved by snapshots, this means that
+syscalls like gettimeofday and getcpu might segfault in
+snapshots. If you want those to work you can disable ASLR
+for both the original program and the snapshot:
+  
+    $ setarch x86_64 -R ./my-program-or-snapshot
+
+When programming, I found it helpful to disable ASLR. This
+lets you debug the snapshot in gdb and interpret the locations
+you see with another gdb session on the original program.
+
+    $ echo 0 > /proc/sys/kernel/randomize_va_space  # disable
+    $ echo 2 > /proc/sys/kernel/randomize_va_space  # enable
+
+There might be a nicer way to tell gdb that the debug
+info is available in another file.
+
+## Reading material
+
   - GCC constraints of x86; it's so annoying to google!
     https://github.com/gcc-mirror/gcc/blob/master/gcc/config/i386/constraints.md
   - How programs get run: ELF binaries
