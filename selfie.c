@@ -214,7 +214,7 @@ dumpmap(void *data, Line l)
 		s->failed = 1;
 }
 
-static void resume(void);
+static void entry(void);
 
 static int
 dumpelf(int fd, size_t stksz)
@@ -232,7 +232,7 @@ dumpelf(int fd, size_t stksz)
 	hdr.e_type = ET_EXEC;
 	hdr.e_machine = EM_X86_64;
 	hdr.e_version = EV_CURRENT;
-	hdr.e_entry = (Elf64_Addr)&resume;
+	hdr.e_entry = (Elf64_Addr)&entry;
 	hdr.e_phoff = sizeof(Elf64_Ehdr);
 	hdr.e_ehsize = sizeof(Elf64_Ehdr);
 	hdr.e_phentsize = sizeof(Elf64_Phdr);
@@ -250,24 +250,31 @@ dumpelf(int fd, size_t stksz)
 	return s.failed ? -1 : 0;
 }
 
-static void
+static int
 resume()
 {
-	/* called when resuming */
 	/* fs is used for dynamic loading, restore it
-	 * before anything else */
+	 * before calling any function */
 	__asm__ volatile(
 		"syscall"
 		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
 		: "rcx", "r11", "memory");
 
-	/* restore the stack, and return into selfie()'s
-	 * caller */
+	brk(0); /* why do we need that? */
+
+	/* this will return into selfie()'s caller */
+	return 1;
+}
+
+static void
+entry()
+{
+	/* restore the stack and jump into resume() */
 	__asm__ volatile(
 		"mov %0, %%rsp\n\t"
 		"pop %%rbp\n\t"
-		"ret"
-		:: "r"(stkptr), "a"(1));
+		"jmp *%1"
+		:: "r"(stkptr), "r"(resume));
 }
 
 int
@@ -298,6 +305,15 @@ stacktest(int n)
 	return stacktest(n-1);
 }
 
+void
+brktest(int n)
+{
+	int x;
+
+	for (x=0; x<n; x++)
+		malloc(0x400);
+}
+
 int
 main()
 {
@@ -325,5 +341,6 @@ main()
 		break;
 	}
 	stacktest(40);
+	brktest(10 * 0x400);
 	return 0;
 }
