@@ -6,6 +6,7 @@ Reading material:
   - QCC can generate nice ELF binaries
     https://c9x.me/qcc/
   - There are special cases for vDSO maps (see noread())
+    https://lwn.net/Articles/446528/
     https://lwn.net/Articles/615809/
   - setup_arg_pages() initializes the stack kernel data structures
     http://lxr.linux.no/linux+v3.0/fs/exec.c#L738
