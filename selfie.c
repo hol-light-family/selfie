@@ -23,6 +23,7 @@ enum {
 	Fexec  = 4,
 	Fpriv  = 8,
 	Fvdso  = 16,
+	Fstk   = 32,
 };
 
 typedef struct {
@@ -73,9 +74,11 @@ static void
 mapsit(void (*f)(void *, Line), void *data)
 {
 	char *ptr, *end;
+	uint64_t stk;
 	int n, s;
 	Line l;
 
+	stk = (uint64_t)&stk;
 	end = &maps[mapssz];
 	ptr = maps;
 	while (ptr < end) {
@@ -94,6 +97,8 @@ mapsit(void (*f)(void *, Line), void *data)
 			l.flags |= Fexec;
 		if (*ptr++ != 's')
 			l.flags |= Fpriv;
+		if (stk - l.beg < l.end - l.beg)
+			l.flags |= Fstk;
 		ptr = strchr(ptr, '\n');
 		if (!ptr)
 			return;
@@ -144,13 +149,14 @@ typedef struct {
 	int fd;
 	int failed;
 	size_t offset;
+	size_t stksz;
 } State;
 
 static void
 dumpphdr(void *data, Line l)
 {
 	Elf64_Phdr phdr;
-	struct rlimit rlim;
+	size_t size, addr;
 	State *s;
 
 	s = data;
@@ -166,17 +172,18 @@ dumpphdr(void *data, Line l)
 		phdr.p_flags |= PF_X;
 	s->offset = (s->offset + PAGESZ-1) & -PAGESZ;
 	phdr.p_offset = s->offset;
-	s->offset += l.end - l.beg;
-	phdr.p_vaddr = l.beg;
-	phdr.p_paddr = l.beg;
-	phdr.p_filesz = l.end - l.beg;
-	phdr.p_memsz = phdr.p_filesz;
-	if (l.beg <= stkptr && stkptr <= l.end
-	&& getrlimit(RLIMIT_STACK, &rlim) == 0) {
-		/* FIXME: that does not seem to work */
-		phdr.p_flags &= ~PF_X;
-		phdr.p_memsz = rlim.rlim_cur;
+	if ((l.flags & Fstk) && s->stksz) {
+		size = s->stksz;
+		addr = l.end - size;
+	} else {
+		size = l.end - l.beg;
+		addr = l.beg;
 	}
+	phdr.p_vaddr = addr;
+	phdr.p_paddr = addr;
+	phdr.p_filesz = size;
+	phdr.p_memsz = size;
+	s->offset += size;
 	phdr.p_align = PAGESZ;
 	if (dump(s->fd, &phdr, sizeof phdr) < 0)
 		s->failed = 1;
@@ -186,29 +193,38 @@ static void
 dumpmap(void *data, Line l)
 {
 	State *s;
-	int align;
+	size_t align, n;
 
 	s = data;
 	if (s->failed || noread(l.flags))
 		return;
 
 	align = -s->offset % PAGESZ;
+	if ((l.flags & Fstk) && s->stksz)
+		align += s->stksz - (l.end - l.beg);
 	s->offset += align + (l.end - l.beg);
-	if (dump(s->fd, zero, align) < 0
-	|| dump(s->fd, (void *)l.beg, l.end - l.beg) < 0)
+	while (align > 0) {
+		n = align > PAGESZ ? PAGESZ : align;
+		if (dump(s->fd, zero, n) < 0) {
+			s->failed = 1;
+			return;
+		}
+		align -= n;
+	}
+	if (dump(s->fd, (void *)l.beg, l.end - l.beg) < 0)
 		s->failed = 1;
 }
 
 static void resume(void);
 
 static int
-dumpelf(int fd)
+dumpelf(int fd, size_t stksz)
 {
 	Elf64_Ehdr hdr;
 	State s;
 	int nmaps, doff;
 
-	s = (State){fd};
+	s = (State){.fd=fd, .stksz=stksz};
 	nmaps = 0;
 	mapsit(countmaps, &nmaps);
 
@@ -266,13 +282,17 @@ selfie(int fd)
 	/* amazingly, arch_prctl(2) recommends declaring
 	 * the prototype when needed!... */
 	extern int arch_prctl(int, uint64_t *);
+	struct rlimit stklim;
 
 	__asm__ volatile("movq %%rbp, %0" : "=r"(stkptr));
 	brkptr = sbrk(0);
 	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
 		return -1;
+	if (getrlimit(RLIMIT_STACK, &stklim) < 0)
+		stklim.rlim_cur = 0;
+	stklim.rlim_cur &= -PAGESZ;
 
-	return dumpelf(fd);
+	return dumpelf(fd, stklim.rlim_cur);
 }
 
 int
@@ -311,7 +331,6 @@ main()
 		puts("back from selfie!");
 		break;
 	}
-	/* the stack test fails in the snapshot :( */
-	/* stacktest(40); */
+	stacktest(40);
 	return 0;
 }
