@@ -260,7 +260,13 @@ resume()
 		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
 		: "rcx", "r11", "memory");
 
-	brk(0); /* why do we need that? */
+	/* the brk pointer is used by memory allocation
+	 * routines (e.g., malloc())
+	 * glibc has a __curbrk cache for the current
+	 * brk; after the resume it is invalid (because
+	 * of the restored dynlinked libs and stack)
+	 * we call brk(0) to refresh its contents */
+	brk(0);
 
 	/* this will return into selfie()'s caller */
 	return 1;
@@ -281,7 +287,7 @@ int
 selfie(int fd)
 {
 	/* amazingly, arch_prctl(2) recommends declaring
-	 * the prototype when needed!... */
+	 * the prototype!... */
 	extern int arch_prctl(int, uint64_t *);
 	struct rlimit stklim;
 

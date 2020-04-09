@@ -11,3 +11,5 @@ Reading material:
     http://lxr.linux.no/linux+v3.0/fs/exec.c#L738
   - ELF loading in kernel
     https://elixir.bootlin.com/linux/latest/source/fs/binfmt_elf.c#L870
+  - Glibc's __brk()
+    https://github.com/bminor/glibc/blob/bc2eb9321ec0d17d41596933617b2522c9aa5e0b/sysdeps/unix/sysv/linux/i386/brk.c#L37
