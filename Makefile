@@ -11,6 +11,6 @@ $(BIN): $(OBJ)
 	$(CC) $(LDFLAGS) $^ -o $@
 
 clean:
-	rm -f *.o $(BIN)
+	rm -f *.o $(BIN) snap
 
 .PHONY: all clean

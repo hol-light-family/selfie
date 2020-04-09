@@ -39,8 +39,7 @@ static uint64_t fsreg;
 
 /* variables used to persist data in
  * the selfie image */
-static uint64_t stkptr;
-static void *brkptr;
+static void *stkptr;
 
 static int
 readmaps()
@@ -233,7 +232,7 @@ dumpelf(int fd, size_t stksz)
 	hdr.e_type = ET_EXEC;
 	hdr.e_machine = EM_X86_64;
 	hdr.e_version = EV_CURRENT;
-	hdr.e_entry = (uint64_t)&resume;
+	hdr.e_entry = (Elf64_Addr)&resume;
 	hdr.e_phoff = sizeof(Elf64_Ehdr);
 	hdr.e_ehsize = sizeof(Elf64_Ehdr);
 	hdr.e_phentsize = sizeof(Elf64_Phdr);
@@ -251,13 +250,6 @@ dumpelf(int fd, size_t stksz)
 	return s.failed ? -1 : 0;
 }
 
-static int
-backtostack()
-{
-	__asm__ volatile("mov %0, %%rsp" :: "r"(stkptr));
-	return 1; /* returns to selfie()'s call */
-}
-
 static void
 resume()
 {
@@ -268,12 +260,14 @@ resume()
 		"syscall"
 		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
 		: "rcx", "r11", "memory");
-	brk(brkptr); /* not sure that can lower it enough */
-#if 0
-	printf("pid: %d\n", (int)getpid());
-	sleep(100);
-#endif
-	backtostack();
+
+	/* restore the stack, and return into selfie()'s
+	 * caller */
+	__asm__ volatile(
+		"mov %0, %%rsp\n\t"
+		"pop %%rbp\n\t"
+		"ret"
+		:: "r"(stkptr), "a"(1));
 }
 
 int
@@ -284,8 +278,7 @@ selfie(int fd)
 	extern int arch_prctl(int, uint64_t *);
 	struct rlimit stklim;
 
-	__asm__ volatile("movq %%rbp, %0" : "=r"(stkptr));
-	brkptr = sbrk(0);
+	stkptr = __builtin_frame_address(0);
 	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
 		return -1;
 	if (getrlimit(RLIMIT_STACK, &stklim) < 0)
