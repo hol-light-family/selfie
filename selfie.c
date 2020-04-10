@@ -270,7 +270,7 @@ resume()
 	 * we call brk(0) to refresh its contents */
 	brk(0);
 
-	/* this will return into selfie()'s caller */
+	/* this will return into selfie() */
 	return 1;
 }
 
@@ -285,8 +285,8 @@ entry()
 		:: "r"(stkptr), "r"(resume));
 }
 
-int
-selfie(int fd)
+static int __attribute__ ((noinline))
+snapit(int fd)
 {
 	/* amazingly, arch_prctl(2) recommends declaring
 	 * the prototype!... */
@@ -303,4 +303,14 @@ selfie(int fd)
 	stklim.rlim_cur &= -PAGESZ;
 
 	return dumpelf(fd, stklim.rlim_cur);
+}
+
+int
+selfie(int fd)
+{
+	/* clobber the callee-save registers to make
+	 * sure they end up on the stack */
+	__asm__ volatile(""::: "r15", "r14", "r13", "r12", "rbx");
+
+	return snapit(fd);
 }
