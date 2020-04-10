@@ -1,8 +1,8 @@
 LIB = selfie.o
 BLD = $(LIB)
 
-DEBUG = -g -fsanitize=undefined
-CFLAGS += -std=c99 -Wall --pedantic -D_DEFAULT_SOURCE
+DEBUG = -g -fsanitize=undefined -Wall --pedantic
+CFLAGS += -std=c99 -D_DEFAULT_SOURCE
 
 ifeq (.dev,$(wildcard .dev))
 	CFLAGS += $(DEBUG)
