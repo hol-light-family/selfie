@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <inttypes.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,7 @@ static uint64_t fsreg;
 /* variables used to persist data in
  * the selfie image */
 static void *stkptr;
+static jmp_buf env;
 
 static int
 readmaps()
@@ -216,7 +218,7 @@ dumpmap(void *data, Line l)
 		s->failed = 1;
 }
 
-static void entry(void);
+static uint64_t entry(void);
 
 static int
 dumpelf(int fd, size_t stksz)
@@ -234,7 +236,7 @@ dumpelf(int fd, size_t stksz)
 	hdr.e_type = ET_EXEC;
 	hdr.e_machine = EM_X86_64;
 	hdr.e_version = EV_CURRENT;
-	hdr.e_entry = (Elf64_Addr)&entry;
+	hdr.e_entry = entry();
 	hdr.e_phoff = sizeof(Elf64_Ehdr);
 	hdr.e_ehsize = sizeof(Elf64_Ehdr);
 	hdr.e_phentsize = sizeof(Elf64_Phdr);
@@ -257,7 +259,7 @@ resume()
 {
 	/* fs is used for dynamic loading, restore it
 	 * before calling any function */
-	__asm__ volatile(
+	__asm__(
 		"syscall"
 		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
 		: "rcx", "r11", "memory");
@@ -270,23 +272,36 @@ resume()
 	 * we call brk(0) to refresh its contents */
 	brk(0);
 
-	/* this will return into selfie() */
-	return 1;
+	/* pop back into selfie() */
+	longjmp(env, 1);
 }
 
-static void
+static uint64_t
 entry()
 {
-	/* restore the stack and jump into resume() */
-	__asm__ volatile(
-		"mov %0, %%rsp\n\t"
-		"pop %%rbp\n\t"
-		"jmp *%1"
-		:: "r"(stkptr), "r"(resume));
+	uint64_t addr;
+
+	/* call this function to get the address of
+	 * the entry point code; this fine control
+	 * prevents the compiler from ruining the
+	 * party */
+	__asm__(
+		"leaq 42f(%%rip), %0\n\t"
+		"jmp 51f\n"
+		"42:\n\t"
+		"movq stkptr(%%rip), %%rsp\n\t"
+		"subq $1024, %%rsp\n\t" /* slack space */
+		"jmp resume\n"
+		"51:\n\t"
+		: "=r"(addr)
+		/* extra arguments given to prevent
+		 * elision of these static objects */
+		: "r"(stkptr), "r"(resume));
+	return addr;
 }
 
-static int __attribute__ ((noinline))
-snapit(int fd)
+int
+selfie(int fd)
 {
 	/* amazingly, arch_prctl(2) recommends declaring
 	 * the prototype!... */
@@ -295,6 +310,12 @@ snapit(int fd)
 
 	if (readmaps() < 0)
 		return -1;
+
+	/* setjmp/longjmp will take care of saving
+	 * and restoring the callee-save registers */
+	if (setjmp(env) == 1)
+		return 1;
+
 	stkptr = __builtin_frame_address(0);
 	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
 		return -1;
@@ -303,14 +324,4 @@ snapit(int fd)
 	stklim.rlim_cur &= -PAGESZ;
 
 	return dumpelf(fd, stklim.rlim_cur);
-}
-
-int
-selfie(int fd)
-{
-	/* clobber the callee-save registers to make
-	 * sure they end up on the stack */
-	__asm__ volatile(""::: "r15", "r14", "r13", "r12", "rbx");
-
-	return snapit(fd);
 }
