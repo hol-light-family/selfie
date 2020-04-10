@@ -1,16 +1,23 @@
-BIN = selfie
-OBJ = selfie.o
+LIB = selfie.o
+BLD = $(LIB)
 
-SAN = -fsanitize=undefined # address kind of does not work here...
-CFLAGS += -g -std=c99 -Wall --pedantic -D_DEFAULT_SOURCE $(SAN)
-LDFLAGS += -g $(SAN)
+DEBUG = -g -fsanitize=undefined
+CFLAGS += -std=c99 -Wall --pedantic -D_DEFAULT_SOURCE
 
-all: $(BIN)
+ifeq (.dev,$(wildcard .dev))
+	CFLAGS += $(DEBUG)
+	LDFLAGS += $(DEBUG)
+	BLD += selfie
+endif
 
-$(BIN): $(OBJ)
+all: $(BLD)
+
+selfie: $(LIB) test.o
 	$(CC) $(LDFLAGS) $^ -o $@
 
+$(LIB): selfie.h
+
 clean:
-	rm -f *.o $(BIN) snap
+	rm -f *.o selfie snap
 
 .PHONY: all clean

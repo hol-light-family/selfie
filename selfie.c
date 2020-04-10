@@ -15,6 +15,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "selfie.h"
+
 #define PAGESZ 0x1000
 
 enum {
@@ -291,6 +293,8 @@ selfie(int fd)
 	extern int arch_prctl(int, uint64_t *);
 	struct rlimit stklim;
 
+	if (readmaps() < 0)
+		return -1;
 	stkptr = __builtin_frame_address(0);
 	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
 		return -1;
@@ -299,54 +303,4 @@ selfie(int fd)
 	stklim.rlim_cur &= -PAGESZ;
 
 	return dumpelf(fd, stklim.rlim_cur);
-}
-
-int
-stacktest(int n)
-{
-	char pad[PAGESZ];
-
-	if (n == 0)
-		return 1;
-	return stacktest(n-1);
-}
-
-void
-brktest(int n)
-{
-	int x;
-
-	for (x=0; x<n; x++)
-		malloc(0x400);
-}
-
-int
-main()
-{
-	int fd;
-
-	if (readmaps() < 0) {
-		perror("readmaps");
-		return 1;
-	}
-	/* dump(1, maps, mapssz); */
-	fd = open("snap", O_CREAT|O_WRONLY, 0755);
-	if (fd < 0) {
-		perror("open");
-		return 1;
-	}
-	switch (selfie(fd)) {
-	case -1:
-		perror("dumpelf");
-		return 1;
-	case 0:
-		puts("snapped selfie");
-		break;
-	case 1:
-		puts("back from selfie!");
-		break;
-	}
-	stacktest(40);
-	brktest(10 * 0x400);
-	return 0;
 }

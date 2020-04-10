@@ -1,5 +1,10 @@
 ## Notes
 
+If you want to hack the selfie.c library, create a file
+named .dev in this directory. It will instruct the Makefile
+that you want to fiddle around, pass useful arguments to GCC,
+and create a selfie binary performing some basic tests.
+
 vDSO is not properly preserved by snapshots, this means that
 syscalls like gettimeofday and getcpu might segfault in
 snapshots. If you want those to work you can disable ASLR
