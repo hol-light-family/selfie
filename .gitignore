@@ -2,4 +2,6 @@ selfie
 snap
 .dev
 *.o
+*.so
+*.cm*
 *.sw[po]

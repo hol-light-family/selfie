@@ -1,8 +1,8 @@
-LIB = selfie.o
-BLD = $(LIB)
+SLIB = selfie.o
+BLD = $(SLIB)
 
 DEBUG = -g -fsanitize=undefined -Wall --pedantic
-CFLAGS += -std=c99 -D_DEFAULT_SOURCE
+CFLAGS += -std=c99 -D_DEFAULT_SOURCE -fpic
 
 ifeq (.dev,$(wildcard .dev))
 	CFLAGS += $(DEBUG)
@@ -12,12 +12,28 @@ endif
 
 all: $(BLD)
 
-selfie: $(LIB) test.o
+selfie: $(SLIB) test.o
 	$(CC) $(LDFLAGS) $^ -o $@
 
 $(LIB): selfie.h
 
-clean:
-	rm -f *.o selfie snap
+caml_snapit.o: caml_snapit.c
+	$(CC) $(CFLAGS) -I `ocamlc -where` -c $^
 
-.PHONY: all clean
+dllcaml_selfie.so: caml_snapit.o $(SLIB)
+	$(CC) -shared -o $@ $^
+
+selfie.cma: selfie.ml dllcaml_selfie.so
+	ocamlc -c selfie.ml
+	ocamlc -a -o $@ selfie.cmo -dllpath `pwd` -dllib -lcaml_selfie
+	@test ! -f .dev || \
+	{ echo ''; \
+	  echo '*******************************'; \
+	  echo '  WARNING: -fsanitize might make the ocaml lib unusable'; \
+	  echo '  To rebuild: rm -f .dev; make clean $@'; \
+	  echo '*******************************'; }
+
+clean:
+	rm -f *.o *.so *.cm[ioa] selfie snap
+
+.PHONY: default all clean
