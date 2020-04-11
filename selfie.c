@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,11 @@ typedef struct {
 	int flags;
 } Line;
 
+typedef struct {
+	int num;
+	struct sigaction act;
+} Signal;
+
 static char zero[PAGESZ];
 static char maps[4*PAGESZ];
 static size_t mapssz;
@@ -44,6 +50,13 @@ static uint64_t fsreg;
  * the selfie image */
 static void *stkptr;
 static jmp_buf env;
+static Signal sig[] = {
+	{SIGABRT}, {SIGALRM}, {SIGFPE}, {SIGHUP}, {SIGILL}, {SIGINT},
+	{SIGKILL}, {SIGPIPE}, {SIGQUIT}, {SIGSEGV}, {SIGTERM}, {SIGUSR1},
+	{SIGUSR2}, {SIGCHLD}, {SIGCONT}, {SIGSTOP}, {SIGTSTP}, {SIGTTIN},
+	{SIGTTOU}, {SIGVTALRM}, {SIGPROF}, {SIGBUS}, {SIGPOLL}, {SIGSYS},
+	{SIGTRAP}, {SIGURG}, {SIGXCPU}, {SIGXFSZ}, {-1}
+};
 
 static int
 readmaps()
@@ -257,6 +270,8 @@ dumpelf(int fd, size_t stksz)
 static int
 resume()
 {
+	Signal *s;
+
 	/* fs is used for dynamic loading, restore it
 	 * before calling any function */
 	__asm__(
@@ -271,6 +286,9 @@ resume()
 	 * of the restored dynlinked libs and stack)
 	 * we call brk(0) to refresh its contents */
 	brk(0);
+
+	for (s=sig; s->num>=0; s++)
+		sigaction(s->num, &s->act, 0);
 
 	/* pop back into selfie() */
 	longjmp(env, 1);
@@ -307,6 +325,7 @@ selfie(int fd)
 	 * the prototype!... */
 	extern int arch_prctl(int, uint64_t *);
 	struct rlimit stklim;
+	Signal *s;
 
 	if (readmaps() < 0)
 		return -1;
@@ -316,6 +335,8 @@ selfie(int fd)
 	if (setjmp(env) == 1)
 		return 1;
 
+	for (s=sig; s->num>=0; s++)
+		sigaction(s->num, 0, &s->act);
 	stkptr = __builtin_frame_address(0);
 	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
 		return -1;
