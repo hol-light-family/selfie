@@ -49,6 +49,7 @@ static uint64_t fsreg;
 /* variables used to persist data in
  * the selfie image */
 static void *stkptr;
+Elf64_Phdr stk;
 static jmp_buf env;
 static Signal sig[] = {
 	{SIGABRT}, {SIGALRM}, {SIGFPE}, {SIGHUP}, {SIGILL}, {SIGINT},
@@ -63,7 +64,8 @@ readmaps()
 {
 	int fd, rd, n;
 
-	if ((fd = open("/proc/self/maps", O_RDONLY)) < 0)
+	fd = open("/proc/self/maps", O_RDONLY);
+	if (fd < 0)
 		return -1;
 	rd = 0;
 	do {
@@ -201,6 +203,8 @@ dumpphdr(void *data, Line l)
 	phdr.p_memsz = size;
 	s->offset += size;
 	phdr.p_align = PAGESZ;
+	if (l.flags & Fstk)
+		stk = phdr;
 	if (dump(s->fd, &phdr, sizeof phdr) < 0)
 		s->failed = 1;
 }
@@ -267,6 +271,35 @@ dumpelf(int fd, size_t stksz)
 	return s.failed ? -1 : 0;
 }
 
+static void
+stkrestore()
+{
+	uint64_t sz, off;
+	ssize_t n;
+	int fd;
+	char *ptr;
+
+	sz = stk.p_memsz - ((uint64_t)stkptr - stk.p_vaddr);
+	off = stk.p_offset + (stk.p_memsz - sz);
+	fd = open("/proc/self/exe", O_RDONLY);
+	if (fd < 0)
+		return;
+	if (lseek(fd, off, SEEK_SET) < 0)
+		sz = 0;
+	for (ptr = stkptr; sz > 0;) {
+		n = sz > 0x4000 ? 0x4000 : sz;
+		n = read(fd, ptr, n);
+		if (n == -1) {
+			if (errno == EAGAIN)
+				continue;
+			break;
+		}
+		sz -= n;
+		ptr += n;
+	}
+	close(fd);
+}
+
 static int
 resume()
 {
@@ -289,6 +322,11 @@ resume()
 
 	for (s=sig; s->num>=0; s++)
 		sigaction(s->num, &s->act, 0);
+
+	/* restore the stack up to stkptr, this is in
+	 * case ASLR was disabled and the kernel
+	 * clobbered the base of the stack */
+	stkrestore();
 
 	/* pop back into selfie() */
 	longjmp(env, 1);
