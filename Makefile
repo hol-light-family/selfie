@@ -17,10 +17,10 @@ selfie: $(SLIB) test.o
 
 $(LIB): selfie.h
 
-caml_snapit.o: caml_snapit.c
+caml_snap.o: caml_snap.c
 	$(CC) $(CFLAGS) -I `ocamlc -where` -c $^
 
-dllcaml_selfie.so: caml_snapit.o $(SLIB)
+dllcaml_selfie.so: caml_snap.o $(SLIB)
 	$(CC) -shared -o $@ $^
 
 selfie.cma: selfie.ml dllcaml_selfie.so

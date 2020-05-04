@@ -8,7 +8,7 @@
 #include "selfie.h"
 
 CAMLprim value
-caml_snapit(value path)
+caml_snap(value path)
 {
 	int fd, ret;
 

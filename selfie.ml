@@ -1,1 +1,1 @@
-external snapit: string -> unit = "caml_snapit"
+external snap: string -> unit = "caml_snap"
