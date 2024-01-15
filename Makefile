@@ -25,7 +25,7 @@ dllcaml_selfie.so: caml_snap.o $(SLIB)
 
 selfie.cma: selfie.ml dllcaml_selfie.so
 	ocamlc -c selfie.ml
-	ocamlc -a -o $@ selfie.cmo -dllpath `pwd` -dllib -lcaml_selfie
+	ocamlc -a -o $@ selfie.cmo -dllpath `pwd` -dllib -lcaml_selfie -dllib -lunix
 	@test ! -f .dev || \
 	{ echo ''; \
 	  echo '*******************************'; \
