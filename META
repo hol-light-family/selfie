@@ -1,0 +1,4 @@
+version="0.1"
+requires="unix"
+archive(byte)="selfie.cma"
+plugin(byte)="selfie.cma"
