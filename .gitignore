@@ -3,5 +3,7 @@ snap
 .dev
 *.o
 *.so
+*.a
 *.cm*
 *.sw[po]
+build/

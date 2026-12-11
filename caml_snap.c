@@ -21,5 +21,5 @@ caml_snap(value path)
 		close(fd);
 	if (ret < 0)
 		uerror("selfie", Nothing);
-	CAMLreturn(Val_unit);
+	CAMLreturn(Val_bool(ret == 1));
 }

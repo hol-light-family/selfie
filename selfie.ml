@@ -1,1 +1,1 @@
-external snap: string -> unit = "caml_snap"
+external snap: string -> bool = "caml_snap"
