@@ -1,3 +1,16 @@
+# Build the selfie library for OCaml (selfie.cma) and run the tests.
+#
+#   make                  build selfie.cma (needs ocamlc in PATH)
+#   make check-c          Linux only: snapshot and resume a small C program
+#   make test HOLLIGHT=~/hol-light
+#                         run the tests (in parallel) on a built HOL Light
+#   make hol HOLLIGHT=~/hol-light
+#                         macOS only: rebuild HOL Light with ocaml-hol linked
+#                         with selfie (needs hol/hol-light-selfie.patch)
+#   make clean
+
+HOLLIGHT ?= $(HOME)/hol-light
+
 SLIB = selfie.o
 BLD = $(SLIB)
 
@@ -28,6 +41,12 @@ selfie.cma: selfie.ml libcaml_selfie.a
 	ocamlc -c selfie.ml
 	ocamlc -a -o $@ selfie.cmo -custom -cclib -lcaml_selfie -ccopt -L`pwd`
 
+hol: all
+	$(MAKE) -C "$(HOLLIGHT)" HOLLIGHT_SELFIE="$(CURDIR)"
+
+check-c:
+	@echo "check-c: Linux only"
+
 clean:
 	rm -f *.o *.a *.cm[ioa] snap
 else
@@ -37,22 +56,24 @@ ifeq (.dev,$(wildcard .dev))
 	BLD += selfie
 endif
 
-all: $(BLD)
+all: $(BLD) selfie.cma
 
 selfie: $(SLIB) test.o
 	$(CC) $(LDFLAGS) $^ -o $@
 
-$(LIB): selfie.h
+$(SLIB) test.o caml_snap.o: selfie.h
 
 caml_snap.o: caml_snap.c
-	$(CC) $(CFLAGS) -I `ocamlc -where` -c $^
+	$(CC) $(CFLAGS) -I `ocamlc -where` -c $<
 
 dllcaml_selfie.so: caml_snap.o $(SLIB)
 	$(CC) -shared -o $@ $^
 
+# The stub library does not depend on libunix (its name differs between
+# OCaml versions), so unix.cma does not need to be loaded first.
 selfie.cma: selfie.ml dllcaml_selfie.so
 	ocamlc -c selfie.ml
-	ocamlc -a -o $@ selfie.cmo -dllpath `pwd` -dllib -lcaml_selfie -dllib -lunix
+	ocamlc -a -o $@ selfie.cmo -dllpath `pwd` -dllib -lcaml_selfie
 	@test ! -f .dev || \
 	{ echo ''; \
 	  echo '*******************************'; \
@@ -60,8 +81,22 @@ selfie.cma: selfie.ml dllcaml_selfie.so
 	  echo '  To rebuild: rm -f .dev; make clean $@'; \
 	  echo '*******************************'; }
 
+# ASLR is disabled so that the vDSO is at the same address in the snapshot.
+check-c: selfie
+	rm -f snap
+	setarch `uname -m` -R ./selfie | grep -q 'snapped selfie'
+	setarch `uname -m` -R ./snap | grep -q 'back from selfie!'
+	@echo "check-c: ok"
+
+hol: all
+	@echo "Linux: use HOL Light's own hol.sh, then in the toplevel:"
+	@echo '  #directory "$(CURDIR)";; #load "selfie.cma";; Selfie.snap "x.img";;'
+
 clean:
 	rm -f *.o *.so *.cm[ioa] selfie snap
 endif
 
-.PHONY: default all clean
+test: all
+	test/run.sh "$(HOLLIGHT)"
+
+.PHONY: default all clean check-c hol test
