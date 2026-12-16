@@ -8,14 +8,6 @@ once, checkpoint, and restart from the checkpoint in a fraction of a second.
 This project was initiated and written by Quentin Carbonneaux and was located
 at `git://c9x.me/selfie.git`.
 
-## Build
-
-    make                 # builds selfie.cma (needs ocamlc in PATH)
-    make test HOLLIGHT=/path/to/hol-light   # checkpoint and resume HOL Light
-
-`selfie.cma` is compiled against the OCaml that `ocamlc` finds in `PATH`.
-Rebuild it (`make clean all`) when you switch OCaml versions.
-
 ## Using selfie with HOL Light
 
 selfie and HOL Light do not need to be in the same place or in each other's
