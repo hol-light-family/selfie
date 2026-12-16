@@ -16,6 +16,10 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      # opam installs the system packages that HOL Light needs (xdot, gmp,
+      # pcre2, ...) without asking
+      OPAMYES: "1"
 
     strategy:
       fail-fast: false
