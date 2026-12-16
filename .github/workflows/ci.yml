@@ -74,8 +74,10 @@ jobs:
         working-directory: hol-light
         run: make ${{ matrix.switch }}
 
-      # Adds HOLLIGHT_SELFIE, used on macOS; harmless on Linux.
+      # Adds HOLLIGHT_SELFIE and hol.sh -restore, which only macOS uses. On
+      # Linux selfie.cma is loaded into the usual ocaml-hol.
       - name: Apply the selfie patch to HOL Light
+        if: runner.os == 'macOS'
         working-directory: hol-light
         run: git apply ../selfie/hol/hol-light-selfie.patch
 
