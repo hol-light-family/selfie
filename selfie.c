@@ -91,7 +91,7 @@ readmaps()
 static void
 mapsit(void (*f)(void *, Line), void *data)
 {
-	char *ptr, *end;
+	char *ptr, *end, *perms, *name;
 	uint64_t stk;
 	int n, s;
 	Line l;
@@ -117,12 +117,18 @@ mapsit(void (*f)(void *, Line), void *data)
 			l.flags |= Fpriv;
 		if (stk - l.beg < l.end - l.beg)
 			l.flags |= Fstk;
+		perms = ptr;
 		ptr = strchr(ptr, '\n');
 		if (!ptr)
 			return;
-		if (ptr >= maps+6)
-		if (strncmp(ptr-6, "[vvar]", 6) == 0
-		|| strncmp(ptr-6, "[vdso]", 6) == 0)
+		/* the last field of the line is the name of the
+		 * mapping; [vvar], [vvar_vclock] (recent kernels)
+		 * and [vdso] are readable according to their
+		 * permissions but not by us */
+		for (name = ptr; name > perms && name[-1] != ' '; name--)
+			;
+		if (strncmp(name, "[vvar", 5) == 0
+		|| strncmp(name, "[vdso]", 6) == 0)
 			l.flags |= Fvdso;
 		f(data, l);
 		ptr++;
