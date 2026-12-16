@@ -16,10 +16,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
-    env:
-      # opam installs the system packages that HOL Light needs (xdot, gmp,
-      # pcre2, ...) without asking
-      OPAMYES: "1"
 
     strategy:
       fail-fast: false
@@ -42,9 +38,11 @@ jobs:
           repository: jrh13/hol-light
           path: hol-light
 
+      # xdot is a system dependency of HOL Light's opam file. opam does not
+      # install it by itself here (it is not asked in a non-interactive run).
       - name: Install opam (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y opam
+        run: sudo apt-get update && sudo apt-get install -y opam xdot
 
       - name: Install opam (macOS)
         if: runner.os == 'macOS'
