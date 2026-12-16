@@ -24,8 +24,11 @@ the memory of the process, and a small entry stub puts back the registers.
 ### Taking the snapshot
 
 1. `readmaps()` reads `/proc/self/maps`. Each line gives an address range and
-   its permissions. The `[vdso]` and `[vvar]` mappings and mappings without
-   read permission are skipped.
+   its permissions. The `[vdso]`, `[vvar]` and `[vvar_vclock]` mappings and
+   mappings without read permission are not dumped. The ranges that have no
+   permission at all (such as the address space that the OCaml 5 runtime
+   reserves for its heap) are recorded in a table (`none`), because they have
+   no contents but must exist again in the resumed process.
 2. `setjmp` saves the callee-saved registers and the stack pointer. The return
    value 0 is the original process. A later `longjmp` makes the same call
    return 1.
@@ -54,7 +57,8 @@ stub then does the following.
    first step, since libc functions use thread-local storage.
 3. It calls `brk(0)`. glibc caches the current program break, and the
    kernel's break of the new process is different.
-4. It reinstalls the saved signal handlers.
+4. It reinstalls the saved signal handlers and maps again the ranges of the
+   `none` table with `PROT_NONE`.
 5. It reads the stack contents from the file again (`stkrestore()` opens
    `/proc/self/exe`). The kernel put the new process's arguments, environment
    and auxiliary vector at the top of the stack, which overwrote the top of

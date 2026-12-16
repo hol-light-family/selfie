@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <linux/elf.h>
 #include <linux/unistd.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -20,6 +21,11 @@
 #include "selfie.h"
 
 #define PAGESZ 0x1000
+#define MAXNONE 128
+
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
 
 enum {
 	Fread  = 1,
@@ -50,6 +56,16 @@ static uint64_t fsreg;
  * the selfie image */
 static void *stkptr;
 Elf64_Phdr stk;
+/* the mappings without any permission (e.g., the address
+ * space that the OCaml 5 runtime reserves for its heap);
+ * they have no contents to dump, but they must exist in
+ * the resumed process or the runtime cannot use them */
+static struct {
+	uint64_t beg;
+	uint64_t end;
+} none[MAXNONE];
+static int nnone;
+static int noneover;
 static jmp_buf env;
 static Signal sig[] = {
 	{SIGABRT}, {SIGALRM}, {SIGFPE}, {SIGHUP}, {SIGILL}, {SIGINT},
@@ -139,6 +155,24 @@ static int
 noread(int flags)
 {
 	return !(flags & Fread) || (flags & Fvdso);
+}
+
+static void
+collectnone(void *data, Line l)
+{
+	(void)data;
+	if ((l.flags & (Fread|Fwrite|Fexec|Fvdso)) != 0)
+		return;
+	/* [vsyscall] is in the kernel's range */
+	if (l.beg >= 0xffffffffff600000ULL)
+		return;
+	if (nnone == MAXNONE) {
+		noneover = 1;
+		return;
+	}
+	none[nnone].beg = l.beg;
+	none[nnone].end = l.end;
+	nnone++;
 }
 
 static void
@@ -310,6 +344,7 @@ static int
 resume()
 {
 	Signal *s;
+	int i;
 
 	/* fs is used for dynamic loading, restore it
 	 * before calling any function */
@@ -328,6 +363,15 @@ resume()
 
 	for (s=sig; s->num>=0; s++)
 		sigaction(s->num, &s->act, 0);
+
+	/* map again the address space without permissions
+	 * (nothing is dumped for it); if a range is taken
+	 * the kernel refuses to replace it, which is fine */
+	for (i=0; i<nnone; i++)
+		mmap((void *)none[i].beg, none[i].end - none[i].beg,
+		    PROT_NONE,
+		    MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE|MAP_NORESERVE,
+		    -1, 0);
 
 	/* restore the stack up to stkptr, this is in
 	 * case ASLR was disabled and the kernel
@@ -387,6 +431,14 @@ selfie(int fd)
 	if (getrlimit(RLIMIT_STACK, &stklim) < 0)
 		stklim.rlim_cur = 0;
 	stklim.rlim_cur &= -PAGESZ;
+
+	nnone = 0;
+	noneover = 0;
+	mapsit(collectnone, 0);
+	if (noneover) {
+		errno = ENOMEM;
+		return -1;
+	}
 
 	return dumpelf(fd, stklim.rlim_cur);
 }
