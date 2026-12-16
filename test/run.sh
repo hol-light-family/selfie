@@ -31,7 +31,7 @@ if [ "${1:-}" = "--one" ]; then
   work=$2; hol=$3; name=$4
   mkdir -p "$work/$name"
   start=$SECONDS
-  "$DIR/$name.sh" "$hol" "$work/$name" > "$work/$name/test.log" 2>&1
+  bash "$DIR/$name.sh" "$hol" "$work/$name" > "$work/$name/test.log" 2>&1
   st=$?
   echo "$st $((SECONDS - start))" > "$work/$name/status"
   exit 0
@@ -52,7 +52,7 @@ for a in "$@"; do
     found=0
     if [ -z "$a" ]; then pat=("$DIR"/*/*.sh); else pat=("$DIR/$a"/*.sh); fi
     for t in "${pat[@]}"; do
-      [ -x "$t" ] || continue
+      [ -f "$t" ] || continue
       t=${t#"$DIR"/}
       TESTS+=("${t%.sh}")
       found=1

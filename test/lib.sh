@@ -12,6 +12,8 @@
 #   HOL_LOAD             the lines that make Selfie.snap available, to be put
 #                        first in the input of hol_start (empty on macOS)
 #   check <log> <text> <what>   note a failure if <log> lacks <text>
+#   status <exit status> <what>  note a failure if the status is not 0
+#   noerrors <log>       note a failure if <log> has an exception or a crash
 #   finish               print PASS or FAILED and exit
 #
 # A test exits with 0 if it passes, 77 if it is skipped and anything else if
@@ -80,6 +82,20 @@ check() {  # check <log> <text> <what>
     echo "  ok: $3"
   else
     echo "  FAIL: $3 (see $1)"
+    fail=1
+  fi
+}
+
+status() {  # status <exit status> <what>: the program must exit normally
+  if [ "$1" != 0 ]; then
+    echo "  FAIL: $2 exited with status $1"
+    fail=1
+  fi
+}
+
+noerrors() {  # noerrors <log>: no uncaught exception or crash in the log
+  if grep -q "Exception\|Fatal error\|Segmentation\|Illegal instruction\|Bus error" "$1"; then
+    echo "  FAIL: errors in $1"
     fail=1
   fi
 }

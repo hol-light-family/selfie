@@ -26,6 +26,7 @@ let selfie_marker = ref "made before the checkpoint";;
 Selfie.snap "$WORK/base.img";;
 END
 )
+status $? "HOL Light"
 [ -f "$WORK/base.img" ] || { echo "  FAIL: no image"; exit 1; }
 
 echo "== 2. resume elsewhere, prove, checkpoint again"
@@ -39,6 +40,7 @@ selfie_marker := "made after the first restore";;
 Selfie.snap "$WORK/second.img";;
 END
 )
+status $? "HOL Light"
 t1=$(now)
 echo "  resume + proof + checkpoint: $(elapsed $t0 $t1) s"
 check "$WORK/2.log" "cwd: $S2N" "working directory of the checkpoint"
@@ -53,6 +55,7 @@ WORD_MIN_SUBROUTINE_CORRECT;;
 loadt "arm/proofs/word_ctz.ml";;
 END
 )
+status $? "HOL Light"
 check "$WORK/3.log" "marker: made after the first restore" "state of the second checkpoint"
 check "$WORK/3.log" "val WORD_CTZ_SUBROUTINE_CORRECT : thm" "word_ctz.ml proved"
 

@@ -1,6 +1,17 @@
 --- a/Makefile
 +++ b/Makefile
-@@ -154,19 +154,24 @@
+@@ -150,23 +150,35 @@
+ hol_lib.cmxa: hol_lib.cmx hol_loader.cmx bignum.cmx ; \
+         ocamlfind ocamlopt -package zarith -a -o hol_lib.cmxa bignum.cmx hol_loader.cmx hol_lib.cmx
+ 
++# ocaml-hol is linked with selfie when HOLLIGHT_SELFIE is set: relink it when
++# selfie changes.
++
++ifneq ($(HOLLIGHT_SELFIE),)
++hol.sh: $(HOLLIGHT_SELFIE)/hol/mkhol.sh $(wildcard $(HOLLIGHT_SELFIE)/selfie*.c $(HOLLIGHT_SELFIE)/selfie*.h $(HOLLIGHT_SELFIE)/selfie*.ml $(HOLLIGHT_SELFIE)/caml_snap*.c)
++endif
++
+ # Create a bash script 'hol.sh' that loads 'hol.ml' in OCaml REPL.
  #
  # hol.sh records the settings it was generated with as 'export' lines, and is
  # regenerated whenever they differ from the current settings (see

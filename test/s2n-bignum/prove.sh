@@ -28,6 +28,7 @@ Selfie.snap "$WORK/base.img";;
 print_endline "after snap";;
 END
 )
+status $? "HOL Light"
 t1=$(now)
 echo "  load + checkpoint: $(elapsed $t0 $t1) s, image $(du -h "$WORK/base.img" | cut -f1)"
 check "$WORK/1.log" "bool = false" "Selfie.snap returned false in the original process"
@@ -41,6 +42,7 @@ loadt "arm/proofs/bignum_nonzero_4.ml";;
 print_endline "proofs done";;
 END
 )
+status $? "HOL Light"
 t1=$(now)
 echo "  resume + 2 proofs: $(elapsed $t0 $t1) s"
 check "$WORK/2.log" "marker: made before the checkpoint" "state from before the checkpoint"

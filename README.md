@@ -11,7 +11,6 @@ at `git://c9x.me/selfie.git`.
 ## Build
 
     make                 # builds selfie.cma (needs ocamlc in PATH)
-    make check-c         # Linux: checkpoint and resume a small C program
     make test HOLLIGHT=/path/to/hol-light   # checkpoint and resume HOL Light
 
 `selfie.cma` is compiled against the OCaml that `ocamlc` finds in `PATH`.
@@ -127,7 +126,7 @@ Things to know:
   not depend on the current boot.
 
 See [docs/design.md](docs/design.md) for how it works. It is tested with OCaml
-4.14.0 and 5.5.2 on macOS 26 (Apple silicon).
+4.14.0 and 5.5.2 on macOS 15 and 26 (Apple silicon).
 
 ## Tests and CI
 

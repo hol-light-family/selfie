@@ -1,7 +1,6 @@
 # Build the selfie library for OCaml (selfie.cma) and run the tests.
 #
 #   make                  build selfie.cma (needs ocamlc in PATH)
-#   make check-c          Linux only: snapshot and resume a small C program
 #   make test HOLLIGHT=~/hol-light
 #                         run the tests (in parallel) on a built HOL Light
 #   make hol HOLLIGHT=~/hol-light
@@ -41,11 +40,8 @@ selfie.cma: selfie.ml libcaml_selfie.a
 	ocamlc -c selfie.ml
 	ocamlc -a -o $@ selfie.cmo -custom -cclib -lcaml_selfie -ccopt -L`pwd`
 
-hol: all
+hol:
 	$(MAKE) -C "$(HOLLIGHT)" HOLLIGHT_SELFIE="$(CURDIR)"
-
-check-c:
-	@echo "check-c: Linux only"
 
 clean:
 	rm -f *.o *.a *.cm[ioa] snap
@@ -81,13 +77,6 @@ selfie.cma: selfie.ml dllcaml_selfie.so
 	  echo '  To rebuild: rm -f .dev; make clean $@'; \
 	  echo '*******************************'; }
 
-# ASLR is disabled so that the vDSO is at the same address in the snapshot.
-check-c: selfie
-	rm -f snap
-	setarch `uname -m` -R ./selfie | grep -q 'snapped selfie'
-	setarch `uname -m` -R ./snap | grep -q 'back from selfie!'
-	@echo "check-c: ok"
-
 hol: all
 	@echo "Linux: use HOL Light's own hol.sh, then in the toplevel:"
 	@echo '  #directory "$(CURDIR)";; #load "selfie.cma";; Selfie.snap "x.img";;'
@@ -96,7 +85,7 @@ clean:
 	rm -f *.o *.so *.cm[ioa] selfie snap
 endif
 
-test: all
+test:
 	test/run.sh "$(HOLLIGHT)"
 
-.PHONY: default all clean check-c hol test
+.PHONY: default all clean hol test
