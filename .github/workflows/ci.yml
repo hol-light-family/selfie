@@ -50,12 +50,28 @@ jobs:
 
       # The opam switch is the slow part, so it is cached. HOL Light itself is
       # rebuilt every time (the module build is a few minutes).
+      #
+      # The key must change whenever the switch would come out different:
+      # - the compiler that HOL Light's Makefile creates the switch with (it
+      #   is not in the opam file),
+      # - HOL Light's opam file (the dependencies and their versions),
+      # - the week, so that the packages that opam resolves, and the system
+      #   libraries they are built against, are renewed at least weekly.
+      - name: Cache key of the opam switch
+        id: key
+        working-directory: hol-light
+        run: |
+          compiler=$(sed -n "/^${{ matrix.switch }}:/,/^$/p" Makefile | grep -o 'ocaml-base-compiler\.[0-9.]*' | head -n 1)
+          test -n "$compiler" || { echo "no compiler found for '${{ matrix.switch }}' in the Makefile"; exit 1; }
+          echo "compiler=${compiler#ocaml-base-compiler.}" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
       - name: Cache opam switch
         id: cache
         uses: actions/cache@v4
         with:
           path: hol-light/_opam
-          key: opam-${{ runner.os }}-${{ runner.arch }}-${{ matrix.switch }}-${{ hashFiles('hol-light/opam') }}
+          key: opam-${{ runner.os }}-${{ runner.arch }}-${{ matrix.switch }}-${{ steps.key.outputs.compiler }}-${{ steps.key.outputs.week }}-${{ hashFiles('hol-light/opam') }}
 
       - name: Initialize opam
         run: opam init -y --bare --disable-sandboxing
@@ -71,6 +87,15 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: hol-light
         run: make ${{ matrix.switch }}
+
+      # What the rest of the job runs with, and a check that it is the compiler
+      # the key says (a stale or wrong cache fails here, not silently).
+      - name: Show the OCaml and opam packages
+        working-directory: hol-light
+        run: |
+          opam exec -- ocamlc -version
+          opam list --columns=name,version
+          test "$(opam exec -- ocamlc -version)" = "${{ steps.key.outputs.compiler }}"
 
       # Adds HOLLIGHT_SELFIE and hol.sh -restore, which only macOS uses. On
       # Linux selfie.cma is loaded into the usual ocaml-hol.

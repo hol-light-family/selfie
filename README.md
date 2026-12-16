@@ -138,7 +138,9 @@ one line per test. A test is a script `test/<suite>/<topic>.sh`:
 - `test/basics/`: checkpoint a built HOL Light and resume it. `state` (values
   and theorems survive), `prove` (new proofs after the resume), `twice`
   (checkpoint a resumed session and resume that), `reuse` (resume the same
-  image twice).
+  image twice), `grow` (a 190 MB heap survives; the resumed session allocates
+  more and runs the GC), `load` (library files loaded before the checkpoint
+  and after the resume).
 - `test/s2n-bignum/` (macOS): longer tests with s2n-bignum's
   `arm/proofs/base.ml` loaded. They need a checkout of s2n-bignum in
   `S2N_BIGNUM`, and are skipped without it.
