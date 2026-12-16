@@ -5,11 +5,12 @@ returns twice: once in the original process after the snapshot has been
 written, and once in a process that resumes from the snapshot, possibly much
 later.
 
+There are two operating systems that selfie supports: Linux and macOS.
 The two ports differ a lot. The Linux version (`selfie.c`) writes the whole
 address space as an executable file. The macOS version (`selfie_macos.c`)
 writes only the memory that belongs to the program and resumes it inside a
 fresh run of the same executable. The sections below describe each. For usage
-of the macOS version with HOL Light, see `README.macos.md`.
+of the macOS version with HOL Light, see the macOS section of `README.md`.
 
 ## Linux (x86-64)
 

@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [master, main]
+
+# A new push cancels the runs of the previous one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86, OCaml 4.14", os: ubuntu-24.04, switch: switch }
+          - { name: "Linux x86, OCaml 5.5",  os: ubuntu-24.04, switch: switch-5 }
+          - { name: "macOS arm64, OCaml 4.14", os: macos-15, switch: switch }
+          - { name: "macOS arm64, OCaml 5.5",  os: macos-15, switch: switch-5 }
+
+    steps:
+      - name: Checkout selfie
+        uses: actions/checkout@v4
+        with:
+          path: selfie
+
+      - name: Checkout HOL Light
+        uses: actions/checkout@v4
+        with:
+          repository: jrh13/hol-light
+          path: hol-light
+
+      - name: Install opam (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y opam
+
+      - name: Install opam (macOS)
+        if: runner.os == 'macOS'
+        run: brew install opam
+
+      # The opam switch is the slow part, so it is cached. HOL Light itself is
+      # rebuilt every time (the module build is a few minutes).
+      - name: Cache opam switch
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: hol-light/_opam
+          key: opam-${{ runner.os }}-${{ runner.arch }}-${{ matrix.switch }}-${{ hashFiles('hol-light/opam') }}
+
+      # The cache has the switch but not the system packages it needs (gmp,
+      # pcre2, ...), so let opam install those.
+      - name: Install system packages of the cached switch
+        if: steps.cache.outputs.cache-hit == 'true'
+        working-directory: hol-light
+        run: opam install -y --deps-only --depext-only .
+
+      - name: Create opam switch (make ${{ matrix.switch }})
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: hol-light
+        run: |
+          opam init -y --bare --disable-sandboxing
+          make ${{ matrix.switch }}
+
+      # Adds HOLLIGHT_SELFIE, used on macOS; harmless on Linux.
+      - name: Apply the selfie patch to HOL Light
+        working-directory: hol-light
+        run: git apply ../selfie/hol/hol-light-selfie.patch
+
+      # On macOS ocaml-hol is linked with selfie by HOL Light's own build
+      # (HOLLIGHT_SELFIE); on Linux selfie.cma is loaded into the usual one.
+      - name: Build HOL Light (HOLLIGHT_USE_MODULE=1)
+        working-directory: hol-light
+        env:
+          HOLLIGHT_SELFIE: ${{ runner.os == 'macOS' && format('{0}/selfie', github.workspace) || '' }}
+        run: HOLLIGHT_USE_MODULE=1 opam exec -- make
+
+      - name: Snapshot a small C program
+        if: runner.os == 'Linux'
+        working-directory: selfie
+        run: make check-c
+
+      - name: Checkpoint and resume HOL Light
+        working-directory: selfie
+        run: ./test/run.sh -w "$RUNNER_TEMP/selfie-test" ../hol-light
+
+      - name: Show logs on failure
+        if: failure()
+        run: tail -n +1 "$RUNNER_TEMP"/selfie-test/*/*/test.log
