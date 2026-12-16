@@ -1,0 +1,102 @@
+--- a/Makefile
++++ b/Makefile
+@@ -154,19 +154,24 @@
+ #
+ # hol.sh records the settings it was generated with as 'export' lines, and is
+ # regenerated whenever they differ from the current settings (see
+-# force_if_changed in settings.mk). HOLLIGHT_DEBUG_INFO is only recorded for
++# force_if_changed in settings.mk). HOLLIGHT_DEBUG_INFO and HOLLIGHT_SELFIE are
++# only recorded for
+ # OCaml 4.14 and above.
+ 
+ HOLSH_SETTINGS=HOLLIGHT_USE_MODULE \
+-    $(if $(filter 1,$(OCAML_AT_LEAST_4_14)),HOLLIGHT_DEBUG_INFO)
++    $(if $(filter 1,$(OCAML_AT_LEAST_4_14)),HOLLIGHT_DEBUG_INFO HOLLIGHT_SELFIE)
+ $(eval $(call force_if_changed,hol.sh,$(HOLSH_SETTINGS),export ))
+ 
+ hol.sh: pa_j.cmo ${HOLSRC} bignum.cmo hol_loader.cmo $(TOPLEVEL_OBJS) update_database.ml \
+         hol_4.sh hol_4.14.sh $(wildcard opam) | $(CONFIG_FILE)
+ 	if [ `uname` = "Linux" ] || [ `uname` = "Darwin" ] ; then \
+ 		if [ ${OCAML_UNARY_VERSION} = "5" ] || [ ${OCAML_VERSION} = "4.14" ] ; then \
+-			ocamlfind ocamlmktop -package zarith -o ocaml-hol zarith.cma bignum.cmo hol_loader.cmo $(TOPLEVEL_OBJS) ; \
+-			sed "s^__DIR__^`pwd`^g; s^__USE_MODULE__^$(HOLLIGHT_USE_MODULE)^g; s^__DEBUG_INFO__^$(HOLLIGHT_DEBUG_INFO)^g; s^__VERSION__^$(HOLLIGHT_VERSION)^g; s^__COMMIT__^$(HOLLIGHT_COMMIT)^g" hol_4.14.sh > hol.sh ; \
++			if [ -n "$(HOLLIGHT_SELFIE)" ] ; then \
++				"$(HOLLIGHT_SELFIE)/hol/mkhol.sh" bignum.cmo hol_loader.cmo $(TOPLEVEL_OBJS) || exit 1 ; \
++			else \
++				ocamlfind ocamlmktop -package zarith -o ocaml-hol zarith.cma bignum.cmo hol_loader.cmo $(TOPLEVEL_OBJS) ; \
++			fi ; \
++			sed "s^__DIR__^`pwd`^g; s^__USE_MODULE__^$(HOLLIGHT_USE_MODULE)^g; s^__DEBUG_INFO__^$(HOLLIGHT_DEBUG_INFO)^g; s^__SELFIE__^$(HOLLIGHT_SELFIE)^g; s^__VERSION__^$(HOLLIGHT_VERSION)^g; s^__COMMIT__^$(HOLLIGHT_COMMIT)^g" hol_4.14.sh > hol.sh ; \
+ 		else \
+ 			ocamlmktop -o ocaml-hol nums.cma bignum.cmo hol_loader.cmo hol_gc.cmo ; \
+ 			sed "s^__DIR__^`pwd`^g; s^__USE_MODULE__^$(HOLLIGHT_USE_MODULE)^g; s^__VERSION__^$(HOLLIGHT_VERSION)^g; s^__COMMIT__^$(HOLLIGHT_COMMIT)^g" hol_4.sh > hol.sh ; \
+--- a/settings.mk
++++ b/settings.mk
+@@ -15,7 +15,7 @@
+ 
+ CONFIG_FILE=config.mk
+ 
+-SETTINGS=HOLLIGHT_USE_MODULE HOLLIGHT_DEBUG_INFO
++SETTINGS=HOLLIGHT_USE_MODULE HOLLIGHT_DEBUG_INFO HOLLIGHT_SELFIE
+ 
+ # HOLLIGHT_USE_MODULE: if set to 1, build hol_lib.cmo and make hol.sh use it.
+ # NOTE: This extends the trusted base of HOL Light to include the inliner
+@@ -39,6 +39,15 @@
+ 
+ HOLLIGHT_DEBUG_INFO_DEFAULT=1
+ 
++# HOLLIGHT_SELFIE (OCaml 4.14 and above only; ignored on older versions): the
++# directory of selfie (git://c9x.me/selfie.git). If set, ocaml-hol is linked
++# with selfie, so that 'Selfie.snap "file.img";;' writes a checkpoint of the
++# session. This is needed on macOS, where a checkpoint can only be resumed by
++# the executable that wrote it; ocaml-hol is then the only toplevel. See the
++# README of selfie. The default is empty: ocaml-hol is the usual toplevel.
++
++HOLLIGHT_SELFIE_DEFAULT=
++
+ # $(call saved_setting,NAME,FILE,PREFIX): the value in the first line of FILE
+ # of the form 'PREFIXNAME=value', or empty if there is none.
+ 
+--- a/hol_4.14.sh
++++ b/hol_4.14.sh
+@@ -6,6 +6,9 @@
+ # Makefile will replace __DEBUG_INFO__ with HOLLIGHT_DEBUG_INFO (0 or 1); 0 makes
+ # ocaml-hol compile phrases without debug information (see hol_gc.ml)
+ export HOLLIGHT_DEBUG_INFO=__DEBUG_INFO__
++# Makefile will replace __SELFIE__ with HOLLIGHT_SELFIE (empty, or the directory
++# of selfie that ocaml-hol is linked with)
++export HOLLIGHT_SELFIE=__SELFIE__
+ 
+ if [ "$#" -eq 1 ]; then
+   if [ "$1" == "-pp" ]; then
+@@ -43,6 +46,9 @@
+   -dir            print the HOL Light directory
+   -use-module     print 1 if HOL Light was built as a module (hol_lib), else 0
+   -version        print the HOL Light version and commit hash
++  -restore <image>
++                  resume a checkpoint written by Selfie.snap (see
++                  HOLLIGHT_SELFIE in settings.mk)
+   -help           print this message
+ 
+ Commands available when built with HOLLIGHT_USE_MODULE=1:
+@@ -119,6 +125,21 @@
+   fi
+ fi
+ 
++# Resume a checkpoint. The image can only be resumed by the ocaml-hol that wrote
++# it, which is linked with selfie when HOLLIGHT_SELFIE was set at build time.
++if [ "$1" == "-restore" ]; then
++  if [ "$#" -ne 2 ] || [ ! -f "$2" ]; then
++    echo "usage: $0 -restore <image>" >&2
++    exit 1
++  fi
++  if [ "${HOLLIGHT_SELFIE}" == "" ]; then
++    echo "ocaml-hol was not linked with selfie (build with HOLLIGHT_SELFIE=<dir>)." >&2
++    echo "On Linux, run the image itself: setarch $(uname -m) -R <image>" >&2
++    exit 1
++  fi
++  export SELFIE_RESTORE="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
++fi
++
+ # The default ocaml REPL does not accept arrow keys.
+ # Export LINE_EDITOR to a proper program to enable this before invoking this
+ # script. If not set, ledit will be used.
