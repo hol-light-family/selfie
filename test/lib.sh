@@ -12,9 +12,11 @@
 #   HOL_LOAD             the lines that make Selfie.snap available, to be put
 #                        first in the input of hol_start (empty on macOS)
 #   check <log> <text> <what>   note a failure if <log> lacks <text>
+#   absent <log> <text> <what>  note a failure if <log> has <text>
 #   status <exit status> <what>  note a failure if the status is not 0
 #   noerrors <log>       note a failure if <log> has an exception or a crash
 #   finish               print PASS or FAILED and exit
+#   linux_only           skip the test unless on Linux (call before test_init)
 #
 # A test exits with 0 if it passes, 77 if it is skipped and anything else if
 # it fails.
@@ -39,6 +41,25 @@ prepare() {
       return 1
     fi;;
   Linux)
+    # selfie.cma is built with the ocamlc in PATH and loaded into ocaml-hol,
+    # so both must come from the same OCaml (with another one, #load fails
+    # with "inconsistent assumptions over interface Stdlib").
+    local hv ov
+    hv=$("$hol/ocaml-hol" -version 2>/dev/null | sed -n 's/^The OCaml toplevel, version //p')
+    ov=$(ocamlc -version 2>/dev/null)
+    if [ -z "$hv" ]; then
+      echo "cannot run $hol/ocaml-hol -version: HOL Light is not built, or" \
+        "its OCaml is not the one of this shell (activate its opam switch:" \
+        "eval \$(opam env --switch <switch> --set-switch))" >&2
+      return 1
+    fi
+    if [ "$hv" != "$ov" ]; then
+      echo "$hol/ocaml-hol is OCaml $hv but ocamlc in PATH is OCaml" \
+        "${ov:-(none)}, so selfie.cma could not be loaded; activate the opam" \
+        "switch HOL Light was built with:" \
+        "eval \$(opam env --switch <switch> --set-switch)" >&2
+      return 1
+    fi
     make -s -C "$SELFIE" clean all > /dev/null || return 1;;
   *) echo "unsupported system" >&2; return 1;;
   esac
@@ -86,6 +107,15 @@ check() {  # check <log> <text> <what>
   fi
 }
 
+absent() {  # absent <log> <text> <what>
+  if grep -qF -- "$2" "$1"; then
+    echo "  FAIL: $3 (see $1)"
+    fail=1
+  else
+    echo "  ok: $3"
+  fi
+}
+
 status() {  # status <exit status> <what>: the program must exit normally
   if [ "$1" != 0 ]; then
     echo "  FAIL: $2 exited with status $1"
@@ -97,6 +127,13 @@ noerrors() {  # noerrors <log>: no uncaught exception or crash in the log
   if grep -q "Exception\|Fatal error\|Segmentation\|Illegal instruction\|Bus error" "$1"; then
     echo "  FAIL: errors in $1"
     fail=1
+  fi
+}
+
+linux_only() {
+  if [ "$(uname -s)" != Linux ]; then
+    echo "SKIP: Linux only"
+    exit "$SKIP"
   fi
 }
 
