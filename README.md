@@ -37,7 +37,9 @@ was built, and take a checkpoint:
     # Selfie.snap "/path/to/session.img";;
     - : bool = false
 
-`Selfie.snap` writes the image and returns `false`. The image is an
+`Selfie.snap` writes the image (to a temporary file, which is then renamed,
+so a failed checkpoint never replaces a good image, and a running session can
+update its own image) and returns `false`. The image is an
 executable: run it to continue the session from the point of the checkpoint,
 where `Selfie.snap` now returns `true`:
 
@@ -66,6 +68,12 @@ Things to know:
 - The arguments and environment of the resumed process are those of the
   original one, not of the process that starts the image.
 - Open files and other kernel objects (sockets, pipes, ...) are not restored.
+  Input that was buffered for stdin when the image was taken is dropped, but
+  the toplevel still runs the rest of the line that `Selfie.snap` is on: put
+  `Selfie.snap` last on its line.
+- The stack segment of the image leaves room for the stack to grow to
+  `RLIMIT_STACK` (at most 1 GB if it is unlimited), as far as the mappings
+  below the stack allow. The room is a hole in the file, not data.
 
 
 ### macOS (arm64)
@@ -122,10 +130,10 @@ See [docs/design.md](docs/design.md) for how it works. It is tested with OCaml
 
 ## Tests and CI
 
-    test/run.sh [-j jobs] [-w workdir] <HOL Light dir> [<suite> | <suite>/<topic>]...
+    test/run.sh [-v] [-j jobs] [-w workdir] <HOL Light dir> [<suite> | <suite>/<topic>]...
 
 runs the tests in parallel, each in a work directory of its own, and prints
-one line per test. A test is a script `test/<suite>/<topic>.sh`:
+one line per test (with `-v`, also the log of each failed test). A test is a script `test/<suite>/<topic>.sh`:
 
 - `test/basics/`: checkpoint a built HOL Light and resume it. `state` (values
   and theorems survive), `prove` (new proofs after the resume), `twice`
@@ -133,12 +141,23 @@ one line per test. A test is a script `test/<suite>/<topic>.sh`:
   image twice), `grow` (a 190 MB heap survives; the resumed session allocates
   more and runs the GC), `load` (library files loaded before the checkpoint
   and after the resume).
+- `test/linux/` (Linux): edge cases of the Linux port. `stdin` (input
+  buffered before the checkpoint is not run again by the image), `existing`
+  (checkpoint over an existing file), `failed` (a failed checkpoint keeps the
+  old image), `stack-unlimited`, `stack-smaller`, `stack-larger` (checkpoints
+  with an unlimited stack, or with a stack limit other than the original
+  one's), `running` (a resumed session checkpoints onto its own image) and
+  `process` (environment, `gettimeofday`, child processes and shared libraries
+  after the resume).
 - `test/s2n-bignum/` (macOS): longer tests with s2n-bignum's
   `arm/proofs/base.ml` loaded. They need a checkout of s2n-bignum in
   `S2N_BIGNUM`, and are skipped without it.
 
 To add a test, add `test/<suite>/<topic>.sh` (see `test/lib.sh`). On macOS,
-HOL Light must have been built with `HOLLIGHT_SELFIE`.
+HOL Light must have been built with `HOLLIGHT_SELFIE`. On Linux, run the tests
+with the OCaml that HOL Light was built with: if HOL Light has no local opam
+switch, activate its switch first (`test/run.sh` stops if `ocamlc` and
+`ocaml-hol` are not the same OCaml version).
 
 GitHub Actions runs `test/run.sh` on Linux x86-64 and macOS arm64 with OCaml
 4.14 and 5.5 (`.github/workflows/ci.yml`).
