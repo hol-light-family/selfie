@@ -2,17 +2,16 @@
 # The resumed session reads its own input, not the input that the original
 # session had buffered for stdin when the checkpoint was taken.
 #
-#   test/linux/stdin.sh <HOL Light directory> <work directory>
+#   test/basics/stdin.sh <HOL Light directory> <work directory>
 #
 # The OCaml toplevel reads stdin through a buffer in the heap. When the input
 # is a pipe or a file, the phrases after Selfie.snap are already in it, so the
 # image would run them again at every resume. A script that ends with
-# "exit 0;;" then gives an image that exits as soon as it starts. (The macOS
-# port drops the buffered input; see README.md.)
+# "exit 0;;" then gives an image that exits as soon as it starts. Selfie drops
+# the buffered input when a session is resumed.
 
 set -u
 . "$(dirname "$0")/../lib.sh"
-linux_only
 test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG"

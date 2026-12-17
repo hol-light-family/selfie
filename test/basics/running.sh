@@ -2,15 +2,14 @@
 # A resumed session can take a checkpoint to the path of its own image, which
 # updates the image in place; the running session is not disturbed.
 #
-#   test/linux/running.sh <HOL Light directory> <work directory>
+#   test/basics/running.sh <HOL Light directory> <work directory>
 #
 # The image is written to <path>.tmp and renamed to <path>: the running
-# process keeps the old file (it maps it, and the kernel would refuse to open
-# it for writing, ETXTBSY), and the path names the new image.
+# process keeps the old file (on Linux it maps it, and the kernel would refuse
+# to open it for writing, ETXTBSY), and the path names the new image.
 
 set -u
 . "$(dirname "$0")/../lib.sh"
-linux_only
 test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG" "$IMG.tmp"

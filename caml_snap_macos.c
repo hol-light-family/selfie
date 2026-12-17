@@ -80,7 +80,7 @@ caml_snap(value path)
 	if (ret < 0) {
 		char msg[300];
 		snprintf(msg, sizeof msg, "selfie: %s", selfie_error());
-		caml_failwith(msg);
+		caml_raise_sys_error(caml_copy_string(msg));
 	}
 	CAMLreturn(Val_bool(ret == 1));
 }

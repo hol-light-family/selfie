@@ -47,6 +47,8 @@ caml_snap(value path)
 	if (!caml_string_is_c_safe(path))
 		caml_invalid_argument("Selfie.snap");
 	n = caml_string_length(path);
+	if (n == 0)
+		caml_raise_sys_error(caml_copy_string("selfie: empty path"));
 	dst = caml_stat_strdup(String_val(path));
 	tmp = caml_stat_alloc(n + sizeof ".tmp");
 	memcpy(tmp, dst, n);

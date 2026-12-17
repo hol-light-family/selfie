@@ -1,16 +1,14 @@
 #!/bin/bash
 # A snapshot that fails does not destroy the image that was at its path.
 #
-#   test/linux/failed.sh <HOL Light directory> <work directory>
+#   test/basics/failed.sh <HOL Light directory> <work directory>
 #
 # The second snapshot is made to fail with a file size limit (SIGXFSZ ignored,
-# so write fails with EFBIG). The image is written in place, so the failed
-# snapshot leaves a mix of the new and the old image. (The macOS port writes
-# <path>.tmp and renames it.)
+# so write fails with EFBIG). The image is written to <path>.tmp and renamed,
+# so the failed snapshot leaves the old image as it was.
 
 set -u
 . "$(dirname "$0")/../lib.sh"
-linux_only
 test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG"
@@ -23,7 +21,7 @@ END
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
-sum1=$(md5sum < "$IMG")
+sum1=$(cksum < "$IMG")
 
 ( trap '' XFSZ; ulimit -f 50000; hol_start > "$WORK/2.log" 2>&1 ) <<END
 $HOL_LOAD
@@ -32,7 +30,7 @@ Selfie.snap "$IMG";;
 END
 check "$WORK/2.log" "File too large" "second snapshot fails (file size limit)"
 
-if [ "$(md5sum < "$IMG")" = "$sum1" ]; then echo "  ok: first image unchanged"
+if [ "$(cksum < "$IMG")" = "$sum1" ]; then echo "  ok: first image unchanged"
 else echo "  FAIL: first image was overwritten by the failed snapshot"; fail=1; fi
 
 hol_restore "$IMG" > "$WORK/3.log" 2>&1 <<'END'

@@ -46,6 +46,7 @@
 #include <signal.h>
 #include <sched.h>
 #include <spawn.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -808,9 +809,13 @@ typedef struct {
 } Run;
 
 static void
-seterr(const char *fmt, const char *arg)
+seterr(const char *fmt, ...)
 {
-	snprintf(errbuf, sizeof errbuf, fmt, arg ? arg : "");
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(errbuf, sizeof errbuf, fmt, ap);
+	va_end(ap);
 }
 
 const char *
@@ -1075,6 +1080,10 @@ selfie_snapshot(const char *path)
 	}
 	if (!checkimages())
 		return -1;
+	if (path[0] == '\0') {
+		seterr("empty path%s", "");
+		return -1;
+	}
 	if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) {
 		seterr("path too long%s", "");
 		return -1;
@@ -1085,20 +1094,20 @@ selfie_snapshot(const char *path)
 
 	fd = open(tmp, O_CREAT|O_TRUNC|O_WRONLY, 0600);
 	if (fd < 0) {
-		seterr("open: %s", strerror(errno));
+		seterr("open %s: %s", tmp, strerror(errno));
 		return -1;
 	}
 	err = dump(fd);
 	if (err == 0 && fsync(fd) < 0) {
-		seterr("fsync: %s", strerror(errno));
+		seterr("fsync %s: %s", tmp, strerror(errno));
 		err = -1;
 	}
 	if (close(fd) < 0 && err == 0) {
-		seterr("close: %s", strerror(errno));
+		seterr("close %s: %s", tmp, strerror(errno));
 		err = -1;
 	}
 	if (err == 0 && rename(tmp, path) < 0) {
-		seterr("rename: %s", strerror(errno));
+		seterr("rename %s to %s: %s", tmp, path, strerror(errno));
 		err = -1;
 	}
 	if (err < 0)
