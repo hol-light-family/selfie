@@ -39,10 +39,20 @@ the memory of the process, and a small entry stub puts back the registers.
 4. `dumpelf()` writes an ELF header (`ET_EXEC`, `EM_X86_64`) with one
    `PT_LOAD` program header per mapping, followed by the mapping contents,
    aligned to pages. The flags (read, write, execute) come from the
-   permissions of the mapping. The stack mapping is written with the size of
-   `RLIMIT_STACK`, so that the resumed stack can grow as before.
+   permissions of the mapping. The stack segment is extended downward
+   (`stksize()`) so that the resumed stack can grow as before: to
+   `RLIMIT_STACK` (1 GB if it is unlimited), but never less than the current
+   stack mapping (a stack restored from an image can be larger than the
+   current limit) and never closer than the kernel's 1 MB guard gap to the
+   mapping below (in a resumed process, the libraries are where the original
+   kernel put them for the original limit). The extension reads as zeros and
+   is left as a hole in the file (`lseek`).
 5. The entry point of the file is the address of a short assembly stub, taken
    with a `leaq` of a label inside `entry()`.
+6. The OCaml binding (`caml_snap.c`) writes the image to `<path>.tmp` and
+   renames it to `<path>` when it is complete, so that a failed snapshot never
+   replaces a good image, the image is always a new 0755 file, and a running
+   image can be replaced (it cannot be opened for writing, `ETXTBSY`).
 
 ### Resuming
 
@@ -64,6 +74,9 @@ stub then does the following.
    and auxiliary vector at the top of the stack, which overwrote the top of
    the restored stack. Everything from `stkptr` up is written back.
 6. `longjmp` returns into the `setjmp` in `selfie()`, with value 1.
+7. In `caml_snap.c`, the input buffered in the OCaml channel of stdin is
+   dropped: it was read from the stdin of the old process. (The toplevel keeps
+   the rest of the current line in its own buffer, which is not dropped.)
 
 ### Limits
 

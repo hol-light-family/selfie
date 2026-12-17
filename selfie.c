@@ -22,6 +22,11 @@
 
 #define PAGESZ 0x1000
 #define MAXNONE 128
+/* size of the stack segment when RLIMIT_STACK is unlimited */
+#define STKMAX (1ULL << 30)
+/* the kernel keeps this gap (stack_guard_gap) between a stack and the
+ * mapping below it */
+#define STKGAP (256 * PAGESZ)
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -183,6 +188,28 @@ countmaps(void *pnmaps, Line l)
 	++*(int *)pnmaps;
 }
 
+static int dump(int, void *, size_t);
+
+/* skips n bytes of the file, which read as zeros; the stack
+ * padding can be large, so it is left as a hole if possible */
+static int
+pad(int fd, size_t n)
+{
+	size_t k;
+
+	if (n == 0)
+		return 0;
+	if (lseek(fd, n, SEEK_CUR) >= 0)
+		return 0;
+	while (n > 0) {
+		k = n > PAGESZ ? PAGESZ : n;
+		if (dump(fd, zero, k) < 0)
+			return -1;
+		n -= k;
+	}
+	return 0;
+}
+
 static int
 dump(int fd, void *data, size_t n)
 {
@@ -253,26 +280,76 @@ static void
 dumpmap(void *data, Line l)
 {
 	State *s;
-	size_t align, n;
+	size_t align;
 
 	s = data;
 	if (s->failed || noread(l.flags))
 		return;
 
 	align = -s->offset % PAGESZ;
+	/* stksize() makes stksz at least the size of the mapping */
 	if ((l.flags & Fstk) && s->stksz)
 		align += s->stksz - (l.end - l.beg);
 	s->offset += align + (l.end - l.beg);
-	while (align > 0) {
-		n = align > PAGESZ ? PAGESZ : align;
-		if (dump(s->fd, zero, n) < 0) {
-			s->failed = 1;
-			return;
-		}
-		align -= n;
+	if (pad(s->fd, align) < 0) {
+		s->failed = 1;
+		return;
 	}
 	if (dump(s->fd, (void *)l.beg, l.end - l.beg) < 0)
 		s->failed = 1;
+}
+
+typedef struct {
+	uint64_t below;
+	uint64_t beg;
+	uint64_t end;
+	int found;
+} Stack;
+
+static void
+findstk(void *data, Line l)
+{
+	Stack *st;
+
+	st = data;
+	if (st->found)
+		return;
+	if (l.flags & Fstk) {
+		st->beg = l.beg;
+		st->end = l.end;
+		st->found = 1;
+		return;
+	}
+	/* the lines are sorted by address */
+	st->below = l.end;
+}
+
+/* the size of the stack segment of the image: room to grow
+ * up to the stack limit, as in the original process, but
+ * never less than the stack mapping (the limit can be lower
+ * than the size of a stack restored from an image) and never
+ * over the mapping below the stack (the limit can be higher
+ * than the room that the kernel left when the program
+ * started, e.g., when an image is resumed under a larger
+ * limit) */
+static size_t
+stksize(uint64_t lim)
+{
+	Stack st;
+	uint64_t cur, room, want;
+
+	st = (Stack){0};
+	mapsit(findstk, &st);
+	if (!st.found)
+		return 0;
+	cur = st.end - st.beg;
+	want = lim == RLIM_INFINITY ? STKMAX : lim;
+	room = st.end - st.below;
+	room = room > STKGAP ? room - STKGAP : 0;
+	if (want > room)
+		want = room;
+	want &= -PAGESZ;
+	return want > cur ? want : cur;
 }
 
 static uint64_t entry(void);
@@ -430,7 +507,6 @@ selfie(int fd)
 		return -1;
 	if (getrlimit(RLIMIT_STACK, &stklim) < 0)
 		stklim.rlim_cur = 0;
-	stklim.rlim_cur &= -PAGESZ;
 
 	nnone = 0;
 	noneover = 0;
@@ -440,5 +516,5 @@ selfie(int fd)
 		return -1;
 	}
 
-	return dumpelf(fd, stklim.rlim_cur);
+	return dumpelf(fd, stksize(stklim.rlim_cur));
 }

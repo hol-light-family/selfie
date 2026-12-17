@@ -1,14 +1,16 @@
 #!/bin/bash
 # Run the tests, in parallel.
 #
-#   test/run.sh [-j <jobs>] [-w <work directory>] <HOL Light directory> [<test>...]
+#   test/run.sh [-v] [-j <jobs>] [-w <work directory>] <HOL Light directory> [<test>...]
 #
 # A test is an executable script test/<suite>/<topic>.sh, which is called with
 # the HOL Light directory and a work directory of its own
 # (<work directory>/<suite>/<topic>); see test/lib.sh. By default all tests
 # are run, all at once. Tests are named <suite>/<topic>; a test or a whole
 # suite (<suite>) can be given instead. The output of each test is in
-# <work directory>/<suite>/<topic>/test.log.
+# <work directory>/<suite>/<topic>/test.log. Only one line per test is printed,
+# with the path of the log of a failed test; with -v, the logs of the failed
+# tests are printed too.
 # Exit status: 0 if no test failed.
 
 set -u
@@ -16,8 +18,10 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 
 JOBS=0
 WORKDIR=""
+VERBOSE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    -v) VERBOSE=1; shift;;
     -j) JOBS=$2; shift 2;;
     -w) WORKDIR=$2; shift 2;;
     --one) break;;
@@ -38,7 +42,7 @@ if [ "${1:-}" = "--one" ]; then
 fi
 
 if [ $# -lt 1 ]; then
-  echo "usage: $0 [-j <jobs>] [-w <work directory>] <HOL Light directory> [<test>...]" >&2
+  echo "usage: $0 [-v] [-j <jobs>] [-w <work directory>] <HOL Light directory> [<test>...]" >&2
   exit 1
 fi
 HOL=$(cd "$1" && pwd)
@@ -85,6 +89,9 @@ for t in "${TESTS[@]}"; do
     *)  r=FAIL; failed=1;;
   esac
   printf '%-4s %-28s %4ss\n' "$r" "$t" "$secs"
-  if [ "$r" = FAIL ]; then sed 's/^/     | /' "$WORKDIR/$t/test.log"; fi
+  if [ "$r" = FAIL ]; then
+    if [ "$VERBOSE" = 1 ]; then sed 's/^/     | /' "$WORKDIR/$t/test.log"
+    else echo "     log: $WORKDIR/$t/test.log"; fi
+  fi
 done
 exit $failed
