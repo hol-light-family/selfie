@@ -23,6 +23,8 @@ jobs:
         include:
           - { name: "Linux x86, OCaml 4.14", os: ubuntu-24.04, switch: switch }
           - { name: "Linux x86, OCaml 5.5",  os: ubuntu-24.04, switch: switch-5 }
+          - { name: "Linux arm64, OCaml 4.14", os: ubuntu-24.04-arm, switch: switch }
+          - { name: "Linux arm64, OCaml 5.5",  os: ubuntu-24.04-arm, switch: switch-5 }
           - { name: "macOS arm64, OCaml 4.14", os: macos-15, switch: switch }
           - { name: "macOS arm64, OCaml 5.5",  os: macos-15, switch: switch-5 }
 

@@ -10,7 +10,7 @@ syscalls like gettimeofday and getcpu might segfault in
 snapshots. If you want those to work you can disable ASLR
 for both the original program and the snapshot:
   
-    $ setarch x86_64 -R ./my-program-or-snapshot
+    $ setarch $(uname -m) -R ./my-program-or-snapshot
 
 When programming, I found it helpful to disable ASLR. This
 lets you debug the snapshot in gdb and interpret the locations

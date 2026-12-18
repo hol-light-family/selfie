@@ -46,6 +46,14 @@ hol:
 clean:
 	rm -f *.o *.a *.cm[ioa] snap
 else
+# arm64: selfie() and caml_snap() are entered before the checkpoint and
+# return after the resume, in a process that exec gave new pointer
+# authentication keys. A return address signed with the old keys fails to
+# authenticate (SIGILL), so these files must be built without pac-ret,
+# whatever CFLAGS says.
+ifneq ($(filter aarch64 arm64,$(shell uname -m)),)
+override CFLAGS += -mbranch-protection=none
+endif
 ifeq (.dev,$(wildcard .dev))
 	CFLAGS += $(DEBUG)
 	LDFLAGS += $(DEBUG)

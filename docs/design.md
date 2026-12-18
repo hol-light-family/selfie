@@ -12,7 +12,7 @@ writes only the memory that belongs to the program and resumes it inside a
 fresh run of the same executable. The sections below describe each. For usage
 of the macOS version with HOL Light, see the macOS section of `README.md`.
 
-## Linux (x86-64)
+## Linux (x86-64, arm64)
 
 ### Idea
 
@@ -23,33 +23,42 @@ the memory of the process, and a small entry stub puts back the registers.
 
 ### Taking the snapshot
 
-1. `readmaps()` reads `/proc/self/maps`. Each line gives an address range and
+1. `collectfiles()` lists `/proc/self/fd` and records each open regular file
+   other than stdin, stdout, stderr and the image: its descriptor, its path
+   (from the `/proc/self/fd` link, kept only if `stat` of the path gives the
+   same file, which leaves out deleted files), its flags (`F_GETFL`,
+   `F_GETFD`) and its offset. This is done first because `opendir`
+   allocates memory, which could change the mappings.
+2. `readmaps()` reads `/proc/self/maps`. Each line gives an address range and
    its permissions. The `[vdso]`, `[vvar]` and `[vvar_vclock]` mappings and
    mappings without read permission are not dumped. The ranges that have no
    permission at all (such as the address space that the OCaml 5 runtime
    reserves for its heap) are recorded in a table (`none`), because they have
    no contents but must exist again in the resumed process.
-2. `setjmp` saves the callee-saved registers and the stack pointer. The return
+3. `setjmp` saves the callee-saved registers and the stack pointer. The return
    value 0 is the original process. A later `longjmp` makes the same call
    return 1.
-3. The state that is not in memory is recorded in static variables, which are
-   part of the dump: the `FS` base register (thread-local storage, read with
-   `arch_prctl`), the signal dispositions (`sigaction` for every signal) and
+4. The state that is not in memory is recorded in static variables, which are
+   part of the dump: the thread pointer (thread-local storage: the `FS` base
+   on x86-64, read with `arch_prctl`; `TPIDR_EL0` on arm64, read with `mrs`),
+   the signal dispositions (`sigaction` for every signal) and
    the stack position (`stkptr`).
-4. `dumpelf()` writes an ELF header (`ET_EXEC`, `EM_X86_64`) with one
-   `PT_LOAD` program header per mapping, followed by the mapping contents,
-   aligned to pages. The flags (read, write, execute) come from the
+5. `dumpelf()` writes an ELF header (`ET_EXEC`, `EM_X86_64` or
+   `EM_AARCH64`) with one `PT_LOAD` program header per mapping, followed by
+   the mapping contents, aligned to the kernel's page size (`sysconf`; arm64
+   kernels can use 4, 16 or 64 KB pages). The flags (read, write, execute) come from the
    permissions of the mapping. The stack segment is extended downward
    (`stksize()`) so that the resumed stack can grow as before: to
    `RLIMIT_STACK` (1 GB if it is unlimited), but never less than the current
    stack mapping (a stack restored from an image can be larger than the
-   current limit) and never closer than the kernel's 1 MB guard gap to the
+   current limit) and never closer than the kernel's guard gap (256 pages,
+   1 MB with 4 KB pages) to the
    mapping below (in a resumed process, the libraries are where the original
    kernel put them for the original limit). The extension reads as zeros and
    is left as a hole in the file (`lseek`).
-5. The entry point of the file is the address of a short assembly stub, taken
-   with a `leaq` of a label inside `entry()`.
-6. The OCaml binding (`caml_snap.c`) writes the image to `<path>.tmp` and
+6. The entry point of the file is the address of a short assembly stub, taken
+   with a `leaq` (x86-64) or an `adr` (arm64) of a label inside `entry()`.
+7. The OCaml binding (`caml_snap.c`) writes the image to `<path>.tmp` and
    renames it to `<path>` when it is complete, so that a failed snapshot never
    replaces a good image, the image is always a new 0755 file, and a running
    image can be replaced (it cannot be opened for writing, `ETXTBSY`).
@@ -61,10 +70,13 @@ no interpreter entry, so `ld.so` does not run: libc, `ld.so` and the other
 libraries are already in the image, together with the heap and the stack. The
 stub then does the following.
 
-1. It loads `rsp` from `stkptr`, with some slack space below it, and jumps to
-   `resume()`.
-2. `resume()` restores `FS` with `arch_prctl(ARCH_SET_FS)`. This has to be the
-   first step, since libc functions use thread-local storage.
+1. It loads the stack pointer (`rsp`, `sp`) from `stkptr`, with some slack
+   space below it, and jumps to `resume()`.
+2. `resume()` restores the thread pointer: `FS` with
+   `arch_prctl(ARCH_SET_FS)` (a raw `syscall`), or `TPIDR_EL0` with `msr`
+   (it is writable from user mode; the kernel sets it to 0 at exec). This has
+   to be the first step, since libc functions use thread-local storage (on
+   x86-64, also for the stack protector canary).
 3. It calls `brk(0)`. glibc caches the current program break, and the
    kernel's break of the new process is different.
 4. It reinstalls the saved signal handlers and maps again the ranges of the
@@ -73,8 +85,15 @@ stub then does the following.
    `/proc/self/exe`). The kernel put the new process's arguments, environment
    and auxiliary vector at the top of the stack, which overwrote the top of
    the restored stack. Everything from `stkptr` up is written back.
-6. `longjmp` returns into the `setjmp` in `selfie()`, with value 1.
-7. In `caml_snap.c`, the input buffered in the OCaml channel of stdin is
+6. `restorefiles()` opens the recorded files again by path, with their access
+   mode and status flags (without `O_CREAT` and `O_TRUNC`), moves each one to
+   its old descriptor with `dup2` (replacing whatever the new process
+   inherited there), and sets its close-on-exec flag and offset. OCaml
+   channels keep their buffers in the heap, which is in the image, so the
+   kernel offset is all that a channel needs. A file that cannot be opened
+   leaves its descriptor closed.
+7. `longjmp` returns into the `setjmp` in `selfie()`, with value 1.
+8. In `caml_snap.c`, the input buffered in the OCaml channel of stdin is
    dropped: it was read from the stdin of the old process. (The toplevel keeps
    the rest of the current line in its own buffer, which is not dropped.)
 
@@ -82,11 +101,25 @@ stub then does the following.
 
 - The vDSO (`gettimeofday`, `getcpu`, ...) is not preserved. With ASLR on, these
   calls can crash in the resumed process. `NOTES` suggests disabling ASLR
-  (`setarch x86_64 -R`).
-- The process must be single-threaded, since only one `FS` value is saved.
-- Open files and other kernel objects (sockets, pipes, ...) are not restored.
-- x86-64 specific parts: `arch_prctl`, the `syscall` instruction, the stub
-  written in x86 assembly, `EM_X86_64` and the 4 KB page size.
+  (`setarch $(uname -m) -R`).
+- The process must be single-threaded, since only one thread pointer is saved.
+- Only regular files are opened again, and by path: a file that was changed
+  since the checkpoint is seen as it is now. Descriptors that shared an open
+  file description (`dup`) get one each, with its own offset, and file locks
+  are not taken again. Other kernel objects (sockets, pipes, devices, ...)
+  are not restored.
+- arm64 pointer authentication: the kernel gives each exec new keys, so a
+  return address that was signed (`paciasp`) before the checkpoint fails to
+  authenticate after the resume. `selfie()` and `caml_snap()` are running at
+  the checkpoint and return after the resume, so the Makefile builds them
+  with `-mbranch-protection=none` (`override`, so that `CFLAGS` cannot turn
+  it back on). The frames below them (the OCaml interpreter, `main`, libc's
+  start code) do not return while the program runs, unless the checkpoint is
+  taken inside a callback from C: the runtime's callback frames then return
+  after the resume, and must not be signed either.
+- Architecture-specific parts: the thread pointer (`arch_prctl` and the
+  `syscall` instruction on x86-64, `mrs`/`msr` on arm64), the entry stub and
+  `e_machine`.
 
 ## macOS (arm64)
 

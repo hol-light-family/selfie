@@ -3,7 +3,7 @@
 #
 #   test/basics/load.sh <HOL Light directory> <work directory>
 #
-# Works on Linux x86-64 and macOS arm64 (see test/lib.sh).
+# Works on Linux (x86-64, arm64) and macOS arm64 (see test/lib.sh).
 
 set -u
 . "$(dirname "$0")/../lib.sh"

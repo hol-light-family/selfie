@@ -15,7 +15,7 @@ trees. Build HOL Light as usual in its own directory (`make`, or
 `HOLLIGHT_USE_MODULE=1 make`), build selfie in its own directory, and point
 one at the other.
 
-### Linux (x86)
+### Linux (x86-64 and arm64)
 
 **How to build selfie.**
 
@@ -50,25 +50,43 @@ libraries that were loaded when it was written (same OCaml, same HOL Light
 build, same shared libraries), so resume it on the machine that wrote it. To use `gettimeofday` and similar calls in
 the resumed session, run both the original and the image without ASLR:
 
-    $ setarch x86_64 -R /path/to/hol-light/hol.sh
-    $ setarch x86_64 -R /path/to/session.img
+    $ setarch $(uname -m) -R /path/to/hol-light/hol.sh
+    $ setarch $(uname -m) -R /path/to/session.img
 
 Things to know:
 
-- x86-64 only (the code uses `arch_prctl`, the `syscall` instruction and
-  x86 assembly).
+- x86-64 and arm64 (aarch64) only. The thread pointer (`FS` on x86-64,
+  `TPIDR_EL0` on arm64), the entry stub and the ELF machine are
+  architecture-specific; the page size is the kernel's (4, 16 or 64 KB on
+  arm64).
 - The program must be single-threaded when it is checkpointed. Only one
-  thread-local-storage register (`FS`) is saved.
+  thread pointer is saved.
+- arm64 with pointer authentication: a C function that is running when the
+  checkpoint is taken and returns after the resume must not sign its return
+  address (`-mbranch-protection=pac-ret`), since the resumed process has new
+  keys. The Makefile builds selfie's own files without it, whatever `CFLAGS`
+  says. When `Selfie.snap` is called from OCaml code that the interpreter
+  runs directly (as in the toplevel), the runtime's C frames below it do not
+  return; inside a callback from C (a signal handler, a finaliser) they do,
+  so the OCaml runtime must then be built without pac-ret too (an opam OCaml
+  on Ubuntu is).
 - The image contains the whole address space, including libc and the other
   shared libraries, so it is as large as the process. It is only valid on a
   machine with the same kernel behaviour, and it is safest to resume it where
   it was written.
 - The vDSO is not saved, so calls like `gettimeofday` can crash in the resumed
-  process unless ASLR is off for both runs (`setarch x86_64 -R`).
+  process unless ASLR is off for both runs (`setarch $(uname -m) -R`).
 - The arguments and environment of the resumed process are those of the
   original one, not of the process that starts the image.
-- Open files and other kernel objects (sockets, pipes, ...) are not restored.
-  Input that was buffered for stdin when the image was taken is dropped, but
+- Regular files that are open when the image is taken (other than stdin,
+  stdout and stderr) are opened again by their path when the image is resumed,
+  with the same descriptor, flags and offset, so the channels that use them
+  work on. Each resume opens the file as it is then: if it was changed since
+  the checkpoint, the session sees the changes, and a file that was deleted or
+  moved is left closed. Other kernel objects (pipes, sockets, devices, files
+  deleted before the checkpoint) are not restored: their descriptors are
+  closed in the resumed process.
+- Input that was buffered for stdin when the image was taken is dropped, but
   the toplevel still runs the rest of the line that `Selfie.snap` is on: put
   `Selfie.snap` last on its line.
 - The stack segment of the image leaves room for the stack to grow to
@@ -139,16 +157,22 @@ one line per test (with `-v`, also the log of each failed test). A test is a scr
   and theorems survive), `prove` (new proofs after the resume), `twice`
   (checkpoint a resumed session and resume that), `reuse` (resume the same
   image twice), `grow` (a 190 MB heap survives; the resumed session allocates
-  more and runs the GC), `load` (library files loaded before the checkpoint
-  and after the resume).
-- `test/linux/` (Linux): edge cases of the Linux port. `stdin` (input
-  buffered before the checkpoint is not run again by the image), `existing`
-  (checkpoint over an existing file), `failed` (a failed checkpoint keeps the
-  old image), `stack-unlimited`, `stack-smaller`, `stack-larger` (checkpoints
-  with an unlimited stack, or with a stack limit other than the original
-  one's), `running` (a resumed session checkpoints onto its own image) and
-  `process` (environment, `gettimeofday`, child processes and shared libraries
-  after the resume).
+  more and runs the GC), `gc` (finalisers, GC alarms and weak pointers from
+  before the checkpoint work after it; bigarrays from before it are freed;
+  `Gc.set` parameters are kept), `load` (library files loaded before the
+  checkpoint and after the resume), `bigarray`, `exceptions`, `signal`,
+  `stack-overflow`, `errors` (`Selfie.snap` errors), `stdin` (input buffered
+  before the checkpoint is not run again by the image), `failed` (a failed
+  checkpoint keeps the old image) and `running` (a resumed session
+  checkpoints onto its own image).
+- `test/linux/` (Linux): edge cases of the Linux port. `existing`
+  (checkpoint over an existing file), `stack-unlimited`, `stack-smaller`,
+  `stack-larger` (checkpoints with an unlimited stack, or with a stack limit
+  other than the original one's), `process` (environment, `gettimeofday`,
+  child processes and shared libraries after the resume), `files` (files open
+  at the checkpoint are open again at the same offsets; pipes and deleted
+  files are not) and `pac` (arm64 with pointer authentication only: selfie
+  built with `-mbranch-protection=standard` in `CFLAGS`).
 - `test/s2n-bignum/` (macOS): longer tests with s2n-bignum's
   `arm/proofs/base.ml` loaded. They need a checkout of s2n-bignum in
   `S2N_BIGNUM`, and are skipped without it.
@@ -159,8 +183,8 @@ with the OCaml that HOL Light was built with: if HOL Light has no local opam
 switch, activate its switch first (`test/run.sh` stops if `ocamlc` and
 `ocaml-hol` are not the same OCaml version).
 
-GitHub Actions runs `test/run.sh` on Linux x86-64 and macOS arm64 with OCaml
-4.14 and 5.5 (`.github/workflows/ci.yml`).
+GitHub Actions runs `test/run.sh` on Linux x86-64, Linux arm64 and macOS
+arm64 with OCaml 4.14 and 5.5 (`.github/workflows/ci.yml`).
 
 [docs/design.md](docs/design.md) explains how both ports work, and `NOTES`
 has hacking notes.

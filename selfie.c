@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <asm/prctl.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/elf.h>
 #include <linux/unistd.h>
@@ -20,13 +20,29 @@
 
 #include "selfie.h"
 
-#define PAGESZ 0x1000
+/* The architecture-specific parts are the thread pointer (FS
+ * on x86-64, TPIDR_EL0 on arm64), e_machine and the entry
+ * stub in entry(). */
+#if defined(__x86_64__)
+#include <asm/prctl.h>
+#define EMACHINE EM_X86_64
+#elif defined(__aarch64__)
+#define EMACHINE EM_AARCH64
+#else
+#error "selfie supports Linux on x86-64 and arm64 only"
+#endif
+
+/* size of the buffer of zeros of pad() */
+#define ZEROSZ 0x1000
 #define MAXNONE 128
+/* the open regular files that are opened again when resuming */
+#define MAXFILES 256
+#define FILESBUF (64 * 1024)
 /* size of the stack segment when RLIMIT_STACK is unlimited */
 #define STKMAX (1ULL << 30)
-/* the kernel keeps this gap (stack_guard_gap) between a stack and the
- * mapping below it */
-#define STKGAP (256 * PAGESZ)
+/* the kernel keeps this gap (stack_guard_gap, 256 pages) between
+ * a stack and the mapping below it */
+#define STKGAP (256 * pagesz)
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -52,10 +68,14 @@ typedef struct {
 	struct sigaction act;
 } Signal;
 
-static char zero[PAGESZ];
-static char maps[4*PAGESZ];
+static char zero[ZEROSZ];
+static char maps[4*0x1000];
 static size_t mapssz;
-static uint64_t fsreg;
+/* the page size of the kernel (4 KB on x86-64; 4, 16 or 64 KB
+ * on arm64): mappings and segment offsets are aligned to it */
+static uint64_t pagesz;
+/* the thread pointer: FS on x86-64, TPIDR_EL0 on arm64 */
+static uint64_t tpreg;
 
 /* variables used to persist data in
  * the selfie image */
@@ -71,6 +91,18 @@ static struct {
 } none[MAXNONE];
 static int nnone;
 static int noneover;
+/* the open regular files (other than stdin, stdout and stderr):
+ * the resumed process opens each one again by its path, on the
+ * same descriptor and at the same offset */
+static struct {
+	int fd;
+	int flags;    /* F_GETFL */
+	int fdflags;  /* F_GETFD */
+	off_t off;
+	size_t path;  /* in filesbuf */
+} files[MAXFILES];
+static int nfiles;
+static char filesbuf[FILESBUF];
 static jmp_buf env;
 static Signal sig[] = {
 	{SIGABRT}, {SIGALRM}, {SIGFPE}, {SIGHUP}, {SIGILL}, {SIGINT},
@@ -202,7 +234,7 @@ pad(int fd, size_t n)
 	if (lseek(fd, n, SEEK_CUR) >= 0)
 		return 0;
 	while (n > 0) {
-		k = n > PAGESZ ? PAGESZ : n;
+		k = n > ZEROSZ ? ZEROSZ : n;
 		if (dump(fd, zero, k) < 0)
 			return -1;
 		n -= k;
@@ -255,7 +287,7 @@ dumpphdr(void *data, Line l)
 		phdr.p_flags |= PF_W;
 	if (l.flags & Fexec)
 		phdr.p_flags |= PF_X;
-	s->offset = (s->offset + PAGESZ-1) & -PAGESZ;
+	s->offset = (s->offset + pagesz-1) & -pagesz;
 	phdr.p_offset = s->offset;
 	if ((l.flags & Fstk) && s->stksz) {
 		size = s->stksz;
@@ -269,7 +301,7 @@ dumpphdr(void *data, Line l)
 	phdr.p_filesz = size;
 	phdr.p_memsz = size;
 	s->offset += size;
-	phdr.p_align = PAGESZ;
+	phdr.p_align = pagesz;
 	if (l.flags & Fstk)
 		stk = phdr;
 	if (dump(s->fd, &phdr, sizeof phdr) < 0)
@@ -286,7 +318,7 @@ dumpmap(void *data, Line l)
 	if (s->failed || noread(l.flags))
 		return;
 
-	align = -s->offset % PAGESZ;
+	align = -s->offset % pagesz;
 	/* stksize() makes stksz at least the size of the mapping */
 	if ((l.flags & Fstk) && s->stksz)
 		align += s->stksz - (l.end - l.beg);
@@ -348,8 +380,102 @@ stksize(uint64_t lim)
 	room = room > STKGAP ? room - STKGAP : 0;
 	if (want > room)
 		want = room;
-	want &= -PAGESZ;
+	want &= -pagesz;
 	return want > cur ? want : cur;
+}
+
+/* records the open regular files; the descriptors that cannot
+ * be opened again by path (pipes, sockets, devices, deleted
+ * files) are left out, and are closed in the resumed process;
+ * skip is the descriptor of the image */
+static int
+collectfiles(int skip)
+{
+	char link[64], *path;
+	struct dirent *de;
+	struct stat st, pst;
+	size_t used, room;
+	ssize_t n;
+	DIR *dir;
+	long l;
+	int fd;
+
+	nfiles = 0;
+	used = 0;
+	dir = opendir("/proc/self/fd");
+	if (!dir)
+		return -1;
+	while ((de = readdir(dir))) {
+		if (de->d_name[0] < '0' || de->d_name[0] > '9')
+			continue;
+		l = strtol(de->d_name, 0, 10);
+		fd = l;
+		if (fd <= 2 || fd == skip || fd == dirfd(dir))
+			continue;
+		if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode))
+			continue;
+		if (nfiles == MAXFILES)
+			goto toomany;
+		snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+		path = &filesbuf[used];
+		room = FILESBUF - used;
+		n = readlink(link, path, room);
+		if (n < 0)
+			continue;
+		if ((size_t)n >= room)
+			goto toomany;
+		path[n] = 0;
+		/* the path must still name the file (it does not
+		 * for a deleted file: the link ends in "(deleted)") */
+		if (path[0] != '/' || stat(path, &pst) < 0
+		|| pst.st_dev != st.st_dev || pst.st_ino != st.st_ino)
+			continue;
+		files[nfiles].fd = fd;
+		files[nfiles].flags = fcntl(fd, F_GETFL);
+		files[nfiles].fdflags = fcntl(fd, F_GETFD);
+		files[nfiles].off = lseek(fd, 0, SEEK_CUR);
+		files[nfiles].path = used;
+		if (files[nfiles].flags < 0 || files[nfiles].fdflags < 0)
+			continue;
+		used += n + 1;
+		nfiles++;
+	}
+	closedir(dir);
+	return 0;
+toomany:
+	closedir(dir);
+	errno = EMFILE;
+	return -1;
+}
+
+/* opens again the files of collectfiles(); a file that cannot
+ * be opened (it was deleted or moved since) is left closed */
+static void
+restorefiles()
+{
+	int i, fd, flags;
+
+	for (i=0; i<nfiles; i++) {
+		/* the access mode and the status flags; the
+		 * creation flags are not kept by the kernel */
+		flags = files[i].flags & ~(O_CREAT|O_EXCL|O_TRUNC|O_NOCTTY);
+		fd = open(&filesbuf[files[i].path], flags);
+		if (fd < 0)
+			continue;
+		if (fd != files[i].fd) {
+			/* the descriptor might be taken by one that
+			 * the new process inherited, which nothing in
+			 * the restored program knows of */
+			if (dup2(fd, files[i].fd) < 0) {
+				close(fd);
+				continue;
+			}
+			close(fd);
+		}
+		fcntl(files[i].fd, F_SETFD, files[i].fdflags);
+		if (files[i].off >= 0)
+			lseek(files[i].fd, files[i].off, SEEK_SET);
+	}
 }
 
 static uint64_t entry(void);
@@ -368,7 +494,7 @@ dumpelf(int fd, size_t stksz)
 	hdr = (Elf64_Ehdr){0};
 	memcpy(hdr.e_ident, ELFMAG"\x02\x01\x01\x00", 8);
 	hdr.e_type = ET_EXEC;
-	hdr.e_machine = EM_X86_64;
+	hdr.e_machine = EMACHINE;
 	hdr.e_version = EV_CURRENT;
 	hdr.e_entry = entry();
 	hdr.e_phoff = sizeof(Elf64_Ehdr);
@@ -423,12 +549,20 @@ resume()
 	Signal *s;
 	int i;
 
-	/* fs is used for dynamic loading, restore it
-	 * before calling any function */
-	__asm__(
+	/* the thread pointer is used for dynamic loading
+	 * and thread-local variables (on x86-64, also for
+	 * the stack protector), restore it before calling
+	 * any function */
+#if defined(__x86_64__)
+	__asm__ volatile(
 		"syscall"
-		:: "D"(ARCH_SET_FS), "S"(fsreg), "a"(__NR_arch_prctl)
+		:: "D"(ARCH_SET_FS), "S"(tpreg), "a"(__NR_arch_prctl)
 		: "rcx", "r11", "memory");
+#elif defined(__aarch64__)
+	/* TPIDR_EL0 can be written from user mode (the
+	 * kernel sets it to 0 in a new process) */
+	__asm__ volatile("msr tpidr_el0, %0" :: "r"(tpreg) : "memory");
+#endif
 
 	/* the brk pointer is used by memory allocation
 	 * routines (e.g., malloc())
@@ -455,6 +589,8 @@ resume()
 	 * clobbered the base of the stack */
 	stkrestore();
 
+	restorefiles();
+
 	/* pop back into selfie() */
 	longjmp(env, 1);
 }
@@ -468,6 +604,7 @@ entry()
 	 * the entry point code; this fine control
 	 * prevents the compiler from ruining the
 	 * party */
+#if defined(__x86_64__)
 	__asm__(
 		"leaq 42f(%%rip), %0\n\t"
 		"jmp 51f\n"
@@ -480,18 +617,42 @@ entry()
 		/* extra arguments given to prevent
 		 * elision of these static objects */
 		: "r"(stkptr), "r"(resume));
+#elif defined(__aarch64__)
+	/* the kernel starts the image with all the
+	 * general registers at 0 and sp at the top of
+	 * a new stack; stkptr is 16-byte aligned (a
+	 * frame address), as sp must be */
+	__asm__(
+		"adr %0, 42f\n\t"
+		"b 51f\n"
+		"42:\n\t"
+		"adrp x16, stkptr\n\t"
+		"ldr x16, [x16, #:lo12:stkptr]\n\t"
+		"sub sp, x16, #1024\n\t" /* slack space */
+		"b resume\n"
+		"51:\n\t"
+		: "=r"(addr)
+		: "r"(stkptr), "r"(resume));
+#endif
 	return addr;
 }
 
 int
 selfie(int fd)
 {
+#if defined(__x86_64__)
 	/* amazingly, arch_prctl(2) recommends declaring
 	 * the prototype!... */
 	extern int arch_prctl(int, uint64_t *);
+#endif
 	struct rlimit stklim;
 	Signal *s;
 
+	pagesz = sysconf(_SC_PAGESIZE);
+	/* before readmaps(): opendir() allocates memory, which
+	 * could change the mappings */
+	if (collectfiles(fd) < 0)
+		return -1;
 	if (readmaps() < 0)
 		return -1;
 
@@ -503,8 +664,12 @@ selfie(int fd)
 	for (s=sig; s->num>=0; s++)
 		sigaction(s->num, 0, &s->act);
 	stkptr = __builtin_frame_address(0);
-	if (arch_prctl(ARCH_GET_FS, &fsreg) < 0)
+#if defined(__x86_64__)
+	if (arch_prctl(ARCH_GET_FS, &tpreg) < 0)
 		return -1;
+#elif defined(__aarch64__)
+	__asm__ volatile("mrs %0, tpidr_el0" : "=r"(tpreg));
+#endif
 	if (getrlimit(RLIMIT_STACK, &stklim) < 0)
 		stklim.rlim_cur = 0;
 
