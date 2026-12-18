@@ -57,15 +57,15 @@ Things to know:
 
 - x86-64 and arm64 (aarch64) only. The thread pointer (`FS` on x86-64,
   `TPIDR_EL0` on arm64), the entry stub and the ELF machine are
-  architecture-specific; the page size is the kernel's (4, 16 or 64 KB on
-  arm64).
+  architecture-specific; the page size is the kernel's (arm64 kernels can
+  use 4, 16 or 64 KB pages; only 4 KB is tested).
 - The program must be single-threaded when it is checkpointed. Only one
   thread pointer is saved.
 - arm64 with pointer authentication: a C function that is running when the
   checkpoint is taken and returns after the resume must not sign its return
   address (`-mbranch-protection=pac-ret`), since the resumed process has new
-  keys. The Makefile builds selfie's own files without it, whatever `CFLAGS`
-  says. When `Selfie.snap` is called from OCaml code that the interpreter
+  keys. selfie's own such functions (`selfie()`, `caml_snap()`) turn it off
+  for themselves, whatever `CFLAGS` says. When `Selfie.snap` is called from OCaml code that the interpreter
   runs directly (as in the toplevel), the runtime's C frames below it do not
   return; inside a callback from C (a signal handler, a finaliser) they do,
   so the OCaml runtime must then be built without pac-ret too (an opam OCaml
@@ -85,7 +85,16 @@ Things to know:
   the checkpoint, the session sees the changes, and a file that was deleted or
   moved is left closed. Other kernel objects (pipes, sockets, devices, files
   deleted before the checkpoint) are not restored: their descriptors are
-  closed in the resumed process.
+  closed in the resumed process, even if the program that started the image
+  passed it a descriptor with the same number. (Up to 1024 descriptors are
+  recorded; any others are left as the new process has them.) Two
+  consequences:
+  - A file being read goes on: if `Selfie.snap` is called from a script
+    (`loadt`, `#use`), each resume runs the rest of the script, as the
+    original session did, before it reads stdin.
+  - A file being written is written from the offset of the checkpoint at
+    each resume, over what the original session or an earlier resume wrote
+    after that point.
 - Input that was buffered for stdin when the image was taken is dropped, but
   the toplevel still runs the rest of the line that `Selfie.snap` is on: put
   `Selfie.snap` last on its line.

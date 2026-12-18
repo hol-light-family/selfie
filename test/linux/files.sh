@@ -13,7 +13,8 @@
 # data, Unix descriptors (O_APPEND, an lseek position, close-on-exec), a file
 # opened after the resume, and the descriptors that are not restored (a pipe, a
 # file deleted before the checkpoint, one deleted before the resume, and the
-# image being written).
+# image being written): they are closed, even if the program that starts the
+# image passes a descriptor of its own on the same number.
 
 set -u
 . "$(dirname "$0")/../lib.sh"
@@ -47,7 +48,7 @@ let dfd = Unix.descr_of_in_channel (open_in "$WORK/deleted.txt");;
 let () = Unix.unlink "$WORK/deleted.txt";;
 let lfd = Unix.descr_of_in_channel (open_in "$WORK/later.txt");;
 let (pr, pw) = Unix.pipe ();;
-Printf.printf "fds: ic=%d oc=%d sfd=%d afd=%d cfd=%d\n%!" (num (Unix.descr_of_in_channel ic)) (num (Unix.descr_of_out_channel oc)) (num sfd) (num afd) (num cfd);;
+Printf.printf "fds: ic=%d oc=%d sfd=%d afd=%d cfd=%d pw=%d.\n%!" (num (Unix.descr_of_in_channel ic)) (num (Unix.descr_of_out_channel oc)) (num sfd) (num afd) (num cfd) (num pw);;
 Selfie.snap "$IMG";;
 END
 status $? "hol_start (1.log)"
@@ -56,11 +57,20 @@ absent "$WORK/1.log" "Error:" "no errors in the phrases before the checkpoint"
 check "$WORK/1.log" "bool = false" "checkpoint with open files"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
 rm -f later.txt
+pw=$(sed -n 's/.* pw=\([0-9]*\)\..*/\1/p' "$WORK/1.log")
+[ -n "$pw" ] || { echo "  FAIL: no descriptor numbers in 1.log"; exit 1; }
+: > victim.txt
 
-# fds of the new process are listed before anything is opened in it
-hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<END
+# The image is started with a descriptor of the shell on the number of the
+# pipe (victim.txt). The fds of the new process are listed before anything
+# is opened in it, and the descriptors that are not restored are used before
+# a new file can take their numbers.
+eval "hol_restore \"\$IMG\" $pw>>victim.txt" > "$WORK/2.log" 2>&1 <<END
 let () = ignore (Sys.command "ls -l /proc/\$PPID/fd > $WORK/fds.txt");;
 let catch f = try f () with Unix.Unix_error (e, _, _) -> "error " ^ Unix.error_message e | Sys_error m -> "Sys_error " ^ m;;
+print_endline ("deleted before: " ^ catch (fun () -> string_of_int (Unix.read dfd (Bytes.create 1) 0 1)));;
+print_endline ("deleted after: " ^ catch (fun () -> string_of_int (Unix.read lfd (Bytes.create 1) 0 1)));;
+print_endline ("pipe: " ^ catch (fun () -> string_of_int (Unix.write_substring pw "x" 0 1)));;
 (* opened before the old channels are used: must not take their descriptors *)
 let newc = open_out "$WORK/new.txt";;
 Printf.printf "new fd is fresh: %b\n" (List.for_all (fun fd -> num (Unix.descr_of_out_channel newc) <> num fd) [Unix.descr_of_in_channel ic; Unix.descr_of_out_channel oc; sfd; afd; cfd]);;
@@ -71,9 +81,6 @@ output_string newc "new\n";; close_out newc;;
 print_endline ("seek: " ^ catch (fun () -> let b = Bytes.create 3 in let n = Unix.read sfd b 0 3 in Bytes.sub_string b 0 n));;
 print_endline ("append: " ^ catch (fun () -> string_of_int (Unix.write_substring afd "resumed" 0 7)));;
 Printf.printf "cloexec: %d, inherited: %d\n" (Sys.command (Printf.sprintf "test -e /proc/self/fd/%d" (num cfd))) (Sys.command (Printf.sprintf "test -e /proc/self/fd/%d" (num sfd)));;
-print_endline ("deleted before: " ^ catch (fun () -> string_of_int (Unix.read dfd (Bytes.create 1) 0 1)));;
-print_endline ("deleted after: " ^ catch (fun () -> string_of_int (Unix.read lfd (Bytes.create 1) 0 1)));;
-print_endline ("pipe: " ^ catch (fun () -> string_of_int (Unix.write_substring pw "x" 0 1)));;
 print_endline "session done";;
 END
 status $? "hol_restore (2.log)"
@@ -85,7 +92,9 @@ check "$WORK/2.log" "append: 7" "O_APPEND descriptor writes"
 check "$WORK/2.log" "cloexec: 1, inherited: 0" "close-on-exec flag kept (and only there)"
 check "$WORK/2.log" "deleted before: error Bad file descriptor" "file deleted before the checkpoint is closed"
 check "$WORK/2.log" "deleted after: error Bad file descriptor" "file deleted before the resume is closed"
-check "$WORK/2.log" "pipe: error Bad file descriptor" "pipe is closed"
+check "$WORK/2.log" "pipe: error Bad file descriptor" "pipe is closed, though the new process had a descriptor there"
+[ ! -s victim.txt ] && echo "  ok: nothing written to the descriptor of the new process" \
+  || { echo "  FAIL: the old pipe wrote into victim.txt"; fail=1; }
 check "$WORK/2.log" "session done" "resumed session ends normally"
 absent "$WORK/fds.txt" "hol.img" "the image being written is not open in the resumed process"
 

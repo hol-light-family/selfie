@@ -27,7 +27,8 @@ let alarms = ref 0;;
 let alarm = Gc.create_alarm (fun () -> incr alarms);;
 let tbl = Hashtbl.create 16;;
 let () = for i = 0 to 199_999 do Hashtbl.replace tbl (string_of_int i) (i, [i; i + 1]) done;;
-let bas = ref (List.init 20 (fun i -> let a = Bigarray.Array1.create Bigarray.char Bigarray.c_layout 1_000_000 in Bigarray.Array1.fill a (Char.chr (65 + i)); a));;
+let ba_collected = ref 0;;
+let bas = ref (List.init 20 (fun i -> let a = Bigarray.Array1.create Bigarray.char Bigarray.c_layout 1_000_000 in Bigarray.Array1.fill a (Char.chr (65 + i)); Gc.finalise (fun _ -> incr ba_collected) a; a));;
 let small = ref (List.init 2000 (fun _ -> Bigarray.Array1.create Bigarray.int Bigarray.c_layout 10));;
 let garbage () = for _ = 1 to 20 do ignore (Sys.opaque_identity (List.init 100_000 (fun i -> (i, string_of_int i)))) done;;
 let () = garbage ();;
@@ -46,7 +47,7 @@ hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<'END'
 let alarms0 = !alarms;;
 let () = keep := []; wkeep := [||]; bas := []; small := [];;
 let () = Gc.full_major (); Gc.full_major ();;
-Printf.printf "finalised: %d\n" !finalised;;
+Printf.printf "finalised: %d, bigarrays collected: %d\n" !finalised !ba_collected;;
 let live = ref 0;;
 let () = for i = 0 to 999 do if Weak.check weak i then incr live done;;
 Printf.printf "weak live: %d\n" !live;;
@@ -74,7 +75,7 @@ END
 status $? "hol_restore (2.log)"
 noerrors "$WORK/2.log"
 absent "$WORK/2.log" "Error:" "no errors in the resumed session"
-check "$WORK/2.log" "finalised: 1000" "finalisers registered before the checkpoint run after the resume"
+check "$WORK/2.log" "finalised: 1000, bigarrays collected: 20" "finalisers registered before the checkpoint run after the resume, bigarrays from before it are collected"
 check "$WORK/2.log" "weak live: 0" "weak pointers set before the checkpoint are cleared"
 check "$WORK/2.log" "alarm ran: true" "GC alarm created before the checkpoint runs"
 check "$WORK/2.log" "table: 200000 20000300000 true" "hash table intact after GC and compaction"

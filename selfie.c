@@ -35,9 +35,12 @@
 /* size of the buffer of zeros of pad() */
 #define ZEROSZ 0x1000
 #define MAXNONE 128
-/* the open regular files that are opened again when resuming */
-#define MAXFILES 256
-#define FILESBUF (64 * 1024)
+/* the open descriptors that are recorded at the checkpoint, and
+ * the room for the paths of the regular files among them (the
+ * descriptors that do not fit are neither opened again nor
+ * closed when resuming) */
+#define MAXFILES 1024
+#define FILESBUF (128 * 1024)
 /* size of the stack segment when RLIMIT_STACK is unlimited */
 #define STKMAX (1ULL << 30)
 /* the kernel keeps this gap (stack_guard_gap, 256 pages) between
@@ -91,16 +94,20 @@ static struct {
 } none[MAXNONE];
 static int nnone;
 static int noneover;
-/* the open regular files (other than stdin, stdout and stderr):
- * the resumed process opens each one again by its path, on the
- * same descriptor and at the same offset */
-static struct {
+/* the open descriptors (other than stdin, stdout and stderr):
+ * the resumed process opens each regular file again by its
+ * path, on the same descriptor and at the same offset, and
+ * closes the other descriptors, which might have been passed to
+ * it by the program that started the image */
+typedef struct {
 	int fd;
+	int reopen;   /* a regular file that can be opened again */
 	int flags;    /* F_GETFL */
 	int fdflags;  /* F_GETFD */
 	off_t off;
 	size_t path;  /* in filesbuf */
-} files[MAXFILES];
+} File;
+static File files[MAXFILES];
 static int nfiles;
 static char filesbuf[FILESBUF];
 static jmp_buf env;
@@ -384,11 +391,11 @@ stksize(uint64_t lim)
 	return want > cur ? want : cur;
 }
 
-/* records the open regular files; the descriptors that cannot
- * be opened again by path (pipes, sockets, devices, deleted
- * files) are left out, and are closed in the resumed process;
- * skip is the descriptor of the image */
-static int
+/* records the open descriptors, and how to open again those of
+ * regular files; the others (pipes, sockets, devices, deleted
+ * files, and skip, the descriptor of the image) are closed in
+ * the resumed process */
+static void
 collectfiles(int skip)
 {
 	char link[64], *path;
@@ -397,85 +404,96 @@ collectfiles(int skip)
 	size_t used, room;
 	ssize_t n;
 	DIR *dir;
-	long l;
 	int fd;
 
 	nfiles = 0;
 	used = 0;
 	dir = opendir("/proc/self/fd");
 	if (!dir)
-		return -1;
-	while ((de = readdir(dir))) {
+		return;
+	while ((de = readdir(dir)) && nfiles < MAXFILES) {
 		if (de->d_name[0] < '0' || de->d_name[0] > '9')
 			continue;
-		l = strtol(de->d_name, 0, 10);
-		fd = l;
-		if (fd <= 2 || fd == skip || fd == dirfd(dir))
+		fd = strtol(de->d_name, 0, 10);
+		if (fd <= 2 || fd == dirfd(dir))
 			continue;
-		if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode))
+		files[nfiles] = (File){.fd = fd};
+		nfiles++;
+		if (fd == skip || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode))
 			continue;
-		if (nfiles == MAXFILES)
-			goto toomany;
 		snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
 		path = &filesbuf[used];
 		room = FILESBUF - used;
-		n = readlink(link, path, room);
-		if (n < 0)
+		if (room < 2)
 			continue;
-		if ((size_t)n >= room)
-			goto toomany;
+		n = readlink(link, path, room);
+		if (n < 0 || (size_t)n >= room)
+			continue;
 		path[n] = 0;
 		/* the path must still name the file (it does not
 		 * for a deleted file: the link ends in "(deleted)") */
 		if (path[0] != '/' || stat(path, &pst) < 0
 		|| pst.st_dev != st.st_dev || pst.st_ino != st.st_ino)
 			continue;
-		files[nfiles].fd = fd;
-		files[nfiles].flags = fcntl(fd, F_GETFL);
-		files[nfiles].fdflags = fcntl(fd, F_GETFD);
-		files[nfiles].off = lseek(fd, 0, SEEK_CUR);
-		files[nfiles].path = used;
-		if (files[nfiles].flags < 0 || files[nfiles].fdflags < 0)
+		files[nfiles-1].flags = fcntl(fd, F_GETFL);
+		files[nfiles-1].fdflags = fcntl(fd, F_GETFD);
+		files[nfiles-1].off = lseek(fd, 0, SEEK_CUR);
+		files[nfiles-1].path = used;
+		if (files[nfiles-1].flags < 0 || files[nfiles-1].fdflags < 0)
 			continue;
+		files[nfiles-1].reopen = 1;
 		used += n + 1;
-		nfiles++;
 	}
 	closedir(dir);
-	return 0;
-toomany:
-	closedir(dir);
-	errno = EMFILE;
-	return -1;
 }
 
-/* opens again the files of collectfiles(); a file that cannot
- * be opened (it was deleted or moved since) is left closed */
+/* opens again a file of collectfiles() on its descriptor;
+ * returns -1 if it cannot (it was deleted or moved since, or it
+ * is not a regular file any more) */
+static int
+reopen(int i)
+{
+	struct stat st;
+	int fd, flags;
+
+	/* the access mode and the status flags; the creation
+	 * flags are not kept by the kernel; O_NONBLOCK so that
+	 * a FIFO that took the place of the file does not block */
+	flags = files[i].flags & ~(O_CREAT|O_EXCL|O_TRUNC|O_NOCTTY);
+	fd = open(&filesbuf[files[i].path], flags|O_NONBLOCK|O_NOCTTY);
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)
+	|| fcntl(fd, F_SETFL, flags) < 0) {
+		close(fd);
+		return -1;
+	}
+	if (fd != files[i].fd) {
+		/* replaces the descriptor that the new process
+		 * might have inherited there */
+		if (dup2(fd, files[i].fd) < 0) {
+			close(fd);
+			return -1;
+		}
+		close(fd);
+	}
+	fcntl(files[i].fd, F_SETFD, files[i].fdflags);
+	if (files[i].off >= 0)
+		lseek(files[i].fd, files[i].off, SEEK_SET);
+	return 0;
+}
+
+/* the descriptors of collectfiles() that are not opened again
+ * are closed: the program still uses their numbers, so they
+ * must not refer to what the new process inherited */
 static void
 restorefiles()
 {
-	int i, fd, flags;
+	int i;
 
-	for (i=0; i<nfiles; i++) {
-		/* the access mode and the status flags; the
-		 * creation flags are not kept by the kernel */
-		flags = files[i].flags & ~(O_CREAT|O_EXCL|O_TRUNC|O_NOCTTY);
-		fd = open(&filesbuf[files[i].path], flags);
-		if (fd < 0)
-			continue;
-		if (fd != files[i].fd) {
-			/* the descriptor might be taken by one that
-			 * the new process inherited, which nothing in
-			 * the restored program knows of */
-			if (dup2(fd, files[i].fd) < 0) {
-				close(fd);
-				continue;
-			}
-			close(fd);
-		}
-		fcntl(files[i].fd, F_SETFD, files[i].fdflags);
-		if (files[i].off >= 0)
-			lseek(files[i].fd, files[i].off, SEEK_SET);
-	}
+	for (i=0; i<nfiles; i++)
+		if (!files[i].reopen || reopen(i) < 0)
+			close(files[i].fd);
 }
 
 static uint64_t entry(void);
@@ -543,7 +561,9 @@ stkrestore()
 	close(fd);
 }
 
-static int
+/* no stack protector: on x86-64 its canary is read through FS,
+ * which is 0 until resume() sets it */
+SELFIE_NOSSP static int
 resume()
 {
 	Signal *s;
@@ -637,7 +657,7 @@ entry()
 	return addr;
 }
 
-int
+SELFIE_NOPAC int
 selfie(int fd)
 {
 #if defined(__x86_64__)
@@ -651,8 +671,7 @@ selfie(int fd)
 	pagesz = sysconf(_SC_PAGESIZE);
 	/* before readmaps(): opendir() allocates memory, which
 	 * could change the mappings */
-	if (collectfiles(fd) < 0)
-		return -1;
+	collectfiles(fd);
 	if (readmaps() < 0)
 		return -1;
 

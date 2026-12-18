@@ -8,9 +8,9 @@
 # selfie() and caml_snap() are entered before the checkpoint and return after
 # the resume. The image is a new exec, which the kernel gives new keys, so a
 # return address that they signed before the checkpoint does not authenticate
-# after the resume (SIGILL, or a crash). The Makefile builds them without
-# pac-ret whatever CFLAGS says. Skipped unless the CPU has pointer
-# authentication (paca in /proc/cpuinfo).
+# after the resume (SIGILL, or a crash). They are declared SELFIE_NOPAC
+# (selfie.h), which turns pac-ret off for them whatever CFLAGS says. Skipped
+# unless the CPU has pointer authentication (paca in /proc/cpuinfo).
 
 set -u
 . "$(dirname "$0")/../lib.sh"
@@ -25,15 +25,23 @@ rm -rf "$IMG" "$WORK/selfie"
 mkdir "$WORK/selfie"
 cp "$SELFIE"/Makefile "$SELFIE"/*.c "$SELFIE"/*.h "$SELFIE"/selfie.ml "$WORK/selfie/"
 rm -f "$WORK/selfie/.dev"
+# CFLAGS replaces the Makefile's own flags (-std=c99 ...), so they are given too
 if ! make -s -C "$WORK/selfie" CFLAGS="-std=c99 -D_DEFAULT_SOURCE -fpic -O2 -mbranch-protection=standard" \
      > "$WORK/make.log" 2>&1; then
   echo "  FAIL: cannot build selfie with -mbranch-protection=standard"; cat "$WORK/make.log"; exit 1
 fi
-if objdump -d "$WORK/selfie/selfie.o" "$WORK/selfie/caml_snap.o" | grep -qE 'paci[ab]sp|auti[ab]sp'; then
-  echo "  FAIL: selfie.o or caml_snap.o signs return addresses"; fail=1
-else
-  echo "  ok: selfie built without return address signing"
+# the other functions may sign: they return before the checkpoint, or never
+signs() { objdump -d "$1" | awk -v f="<$2>:" '$2 == f {p = 1; next} /^$/ {p = 0} p' | grep -qE 'auti[ab]sp|retaa|retab'; }
+if ! objdump -d "$WORK/selfie/selfie.o" | grep -qE 'paci[ab]sp'; then
+  echo "  FAIL: -mbranch-protection=standard had no effect (nothing is signed)"; fail=1
 fi
+for f in selfie.o:selfie caml_snap.o:caml_snap; do
+  if signs "$WORK/selfie/${f%%:*}" "${f##*:}"; then
+    echo "  FAIL: ${f##*:}() signs its return address"; fail=1
+  else
+    echo "  ok: ${f##*:}() does not sign its return address"
+  fi
+done
 
 hol_start > "$WORK/1.log" 2>&1 <<END
 #directory "$WORK/selfie";;

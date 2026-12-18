@@ -23,12 +23,13 @@ the memory of the process, and a small entry stub puts back the registers.
 
 ### Taking the snapshot
 
-1. `collectfiles()` lists `/proc/self/fd` and records each open regular file
-   other than stdin, stdout, stderr and the image: its descriptor, its path
-   (from the `/proc/self/fd` link, kept only if `stat` of the path gives the
-   same file, which leaves out deleted files), its flags (`F_GETFL`,
-   `F_GETFD`) and its offset. This is done first because `opendir`
-   allocates memory, which could change the mappings.
+1. `collectfiles()` lists `/proc/self/fd` and records every open descriptor
+   other than stdin, stdout and stderr (at most 1024). For a regular file
+   other than the image, it also records its path (from the `/proc/self/fd`
+   link, kept only if `stat` of the path gives the same file, which leaves
+   out deleted files), its flags (`F_GETFL`, `F_GETFD`) and its offset. This
+   is done first because `opendir` allocates memory, which could change the
+   mappings.
 2. `readmaps()` reads `/proc/self/maps`. Each line gives an address range and
    its permissions. The `[vdso]`, `[vvar]` and `[vvar_vclock]` mappings and
    mappings without read permission are not dumped. The ranges that have no
@@ -46,7 +47,7 @@ the memory of the process, and a small entry stub puts back the registers.
 5. `dumpelf()` writes an ELF header (`ET_EXEC`, `EM_X86_64` or
    `EM_AARCH64`) with one `PT_LOAD` program header per mapping, followed by
    the mapping contents, aligned to the kernel's page size (`sysconf`; arm64
-   kernels can use 4, 16 or 64 KB pages). The flags (read, write, execute) come from the
+   kernels can use 4, 16 or 64 KB pages, but only 4 KB is tested). The flags (read, write, execute) come from the
    permissions of the mapping. The stack segment is extended downward
    (`stksize()`) so that the resumed stack can grow as before: to
    `RLIMIT_STACK` (1 GB if it is unlimited), but never less than the current
@@ -86,12 +87,16 @@ stub then does the following.
    and auxiliary vector at the top of the stack, which overwrote the top of
    the restored stack. Everything from `stkptr` up is written back.
 6. `restorefiles()` opens the recorded files again by path, with their access
-   mode and status flags (without `O_CREAT` and `O_TRUNC`), moves each one to
-   its old descriptor with `dup2` (replacing whatever the new process
-   inherited there), and sets its close-on-exec flag and offset. OCaml
-   channels keep their buffers in the heap, which is in the image, so the
-   kernel offset is all that a channel needs. A file that cannot be opened
-   leaves its descriptor closed.
+   mode and status flags (without `O_CREAT` and `O_TRUNC`; opened with
+   `O_NONBLOCK` and checked to be a regular file, so that a FIFO that took
+   the place of a file does not block), moves each one to its old descriptor
+   with `dup2` (replacing whatever the new process inherited there), and sets
+   its status flags, close-on-exec flag and offset. OCaml channels keep their
+   buffers in the heap, which is in the image, so the kernel offset is all
+   that a channel needs. Every other recorded descriptor (not a regular file,
+   or one that cannot be opened again) is closed: the program still holds its
+   number, which must not refer to a descriptor that the new process
+   inherited.
 7. `longjmp` returns into the `setjmp` in `selfie()`, with value 1.
 8. In `caml_snap.c`, the input buffered in the OCaml channel of stdin is
    dropped: it was read from the stdin of the old process. (The toplevel keeps
@@ -111,9 +116,11 @@ stub then does the following.
 - arm64 pointer authentication: the kernel gives each exec new keys, so a
   return address that was signed (`paciasp`) before the checkpoint fails to
   authenticate after the resume. `selfie()` and `caml_snap()` are running at
-  the checkpoint and return after the resume, so the Makefile builds them
-  with `-mbranch-protection=none` (`override`, so that `CFLAGS` cannot turn
-  it back on). The frames below them (the OCaml interpreter, `main`, libc's
+  the checkpoint and return after the resume, so they are declared with
+  `SELFIE_NOPAC` (`selfie.h`), `__attribute__((target("branch-protection=none")))`,
+  which holds whatever `CFLAGS` says. `resume()` is declared without a stack
+  protector (`SELFIE_NOSSP`): on x86-64 the canary is read through `FS`,
+  which is 0 until `resume()` sets it. The frames below them (the OCaml interpreter, `main`, libc's
   start code) do not return while the program runs, unless the checkpoint is
   taken inside a callback from C: the runtime's callback frames then return
   after the resume, and must not be signed either.
@@ -255,6 +262,7 @@ were in unused memory. Restoring after a real reboot has not been tested.
 | Resumed by | The kernel loads the image | A fresh run of the same executable |
 | libc / libSystem | Part of the image | Fresh in the new process |
 | Memory map from | `/proc/self/maps` | `mach_vm_region` and a private zone |
-| Thread pointer | `arch_prctl(ARCH_SET_FS)` | Not settable; thread-local block is moved to the zone |
+| Thread pointer | `arch_prctl(ARCH_SET_FS)` (x86-64), `msr tpidr_el0` (arm64) | Not settable; thread-local block is moved to the zone |
+| Open files | Regular files opened again by path, others closed | Only stdin, stdout and stderr |
 | Needs ASLR off | For the vDSO | Always (the executable address) |
 | Survives reboot | Not tested here | Designed to, not yet tested |

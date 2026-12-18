@@ -36,7 +36,7 @@ dropstdin(void)
  * image and the image is a new executable file. Returns false
  * after writing the image, true when the program resumes from
  * the image. */
-CAMLprim value
+SELFIE_NOPAC CAMLprim value
 caml_snap(value path)
 {
 	CAMLparam1(path);
