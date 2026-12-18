@@ -16,21 +16,13 @@ test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG"
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-let x = 42;;
-Selfie.snap "$IMG";;
-print_endline "typed before the checkpoint";;
-exit 0;;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 check "$WORK/1.log" "typed before the checkpoint" "original session runs its own input"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
 
-hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<'END'
-print_endline ("resumed input: x = " ^ string_of_int x);;
-END
+hol_restore "$IMG" > "$WORK/2.log" 2>&1 < "$(phrases 2)"
 status $? "hol_restore (2.log)"
 noerrors "$WORK/2.log"
 absent "$WORK/2.log" "typed before the checkpoint" "input buffered before the checkpoint is not run again"

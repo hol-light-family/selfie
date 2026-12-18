@@ -21,13 +21,7 @@ rm -f "$WORK/base.img"
 
 echo "== 1. load base.ml and checkpoint"
 t0=$(now)
-(cd "$S2N" && hol_start > "$WORK/1.log" 2>&1 <<END
-loadt "arm/proofs/base.ml";;
-let selfie_marker = ref "made before the checkpoint";;
-Selfie.snap "$WORK/base.img";;
-print_endline "after snap";;
-END
-)
+(cd "$S2N" && hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)")
 status $? "HOL Light"
 t1=$(now)
 echo "  load + checkpoint: $(elapsed $t0 $t1) s, image $(du -h "$WORK/base.img" | cut -f1)"
@@ -35,13 +29,7 @@ check "$WORK/1.log" "bool = false" "Selfie.snap returned false in the original p
 
 echo "== 2. resume and prove"
 t0=$(now)
-(cd "$S2N" && hol_restore "$WORK/base.img" > "$WORK/2.log" 2>&1 <<'END'
-print_endline ("marker: " ^ !selfie_marker);;
-loadt "arm/proofs/word_max.ml";;
-loadt "arm/proofs/bignum_nonzero_4.ml";;
-print_endline "proofs done";;
-END
-)
+(cd "$S2N" && hol_restore "$WORK/base.img" > "$WORK/2.log" 2>&1 < "$(phrases 2)")
 status $? "HOL Light"
 t1=$(now)
 echo "  resume + 2 proofs: $(elapsed $t0 $t1) s"

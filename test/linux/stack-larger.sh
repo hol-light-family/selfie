@@ -17,28 +17,19 @@ IMG=$WORK/first.img
 IMG2=$WORK/second.img
 rm -f "$IMG" "$IMG2"
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-let marker = ref "first";;
-Selfie.snap "$IMG";;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
 
-( ulimit -s 1048576; hol_restore "$IMG" ) > "$WORK/2.log" 2>&1 <<END
-marker := "second";;
-Selfie.snap "$IMG2";;
-END
+( ulimit -s 1048576; hol_restore "$IMG" ) > "$WORK/2.log" 2>&1 < "$(phrases 2)"
 status $? "hol_restore with a 1 GB stack (2.log)"
 noerrors "$WORK/2.log"
 check "$WORK/2.log" "bool = false" "second snapshot with a larger stack limit"
 [ -f "$IMG2" ] || { echo "  FAIL: no second image"; exit 1; }
 echo "  second image: $(du -h "$IMG2" | cut -f1)"
 
-hol_restore "$IMG2" > "$WORK/3.log" 2>&1 <<'END'
-print_endline ("marker: " ^ !marker);;
-END
+hol_restore "$IMG2" > "$WORK/3.log" 2>&1 < "$(phrases 3)"
 status $? "hol_restore second image (3.log)"
 check "$WORK/3.log" "marker: second" "second image resumes"
 rm -f "$IMG2"

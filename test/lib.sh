@@ -9,6 +9,8 @@
 #
 #   hol_start            start HOL Light with the input on stdin
 #   hol_restore <image>  resume a checkpoint, with the input on stdin
+#   phrases <n>          the input of session <n> of the test (see below):
+#                        writes it to $WORK/<n>.ml and prints that path
 #   HOL_LOAD             the lines that make Selfie.snap available, to be put
 #                        first in the input of hol_start (empty on macOS)
 #   check <log> <text> <what>   note a failure if <log> lacks <text>
@@ -17,6 +19,16 @@
 #   noerrors <log>       note a failure if <log> has an exception or a crash
 #   finish               print PASS or FAILED and exit
 #   linux_only           skip the test unless on Linux (call before test_init)
+#
+# The phrases that a test types into HOL Light are in files next to it:
+# test/<suite>/<topic><n>.ml for session <n> (whose log is usually <n>.log),
+# used as
+#
+#   hol_start < "$(phrases 1)" > "$WORK/1.log" 2>&1
+#
+# In these files, @NAME@ (NAME in capitals) stands for the value of the shell
+# variable NAME of the test, e.g. @HOL_LOAD@, @IMG@ or @WORK@; an unset
+# variable is an error.
 #
 # A test exits with 0 if it passes, 77 if it is skipped and anything else if
 # it fails.
@@ -79,6 +91,7 @@ test_init() {
   fi
   export LINE_EDITOR=env
   fail=0
+  PHRASES=$(cd "$(dirname "$0")" && pwd)/$(basename "$0" .sh)
 
   case "$(uname -s)" in
   Darwin)
@@ -96,6 +109,27 @@ test_init() {
 #load \"selfie.cma\";;"
     ;;
   esac
+}
+
+phrases() {  # phrases <n>: see above
+  local src="$PHRASES$1.ml" dst="$WORK/$1.ml" line out name
+  local re='@([A-Z][A-Z0-9_]*)@'
+  if [ ! -f "$src" ]; then
+    echo "  FAIL: no file $src" >&2; return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    out=""
+    while [[ $line =~ $re ]]; do
+      name=${BASH_REMATCH[1]}
+      if ! declare -p "$name" > /dev/null 2>&1; then
+        echo "  FAIL: $src: @$name@, but $name is not set" >&2; return 1
+      fi
+      out=$out${line%%"${BASH_REMATCH[0]}"*}${!name}
+      line=${line#*"${BASH_REMATCH[0]}"}
+    done
+    printf '%s\n' "$out$line"
+  done < "$src" > "$dst" || return 1
+  echo "$dst"
 }
 
 check() {  # check <log> <text> <what>

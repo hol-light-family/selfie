@@ -11,20 +11,12 @@ test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG"
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-Selfie.snap "$IMG";;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
 
-hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<'END'
-let th2 = ARITH_RULE `3 * 3 = 9`;;
-let th3 = prove(`!x:num. x + 0 = x`, ARITH_TAC);;
-let th4 = REAL_ARITH `!x:real. x + x = &2 * x`;;
-print_endline "session done";;
-END
+hol_restore "$IMG" > "$WORK/2.log" 2>&1 < "$(phrases 2)"
 status $? "hol_restore (2.log)"
 noerrors "$WORK/2.log"
 check "$WORK/2.log" "|- 3 * 3 = 9" "ARITH_RULE in the resumed session"

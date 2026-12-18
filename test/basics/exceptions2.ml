@@ -1,0 +1,16 @@
+let r1 = (try thrower () with My_error m -> m);;
+thrower ();;
+let r2 = (try ignore (nested 1000); "" with Not_found -> "not found");;
+let r3 = (try with_cleanup () with My_error m -> "reraised " ^ m);;
+let r4 = (try ignore (Sys.getenv "SELFIE_NO_SUCH_VARIABLE"); "" with Not_found -> "getenv");;
+let r5 = (try ignore (open_in "/nonexistent/file"); "" with Sys_error _ -> "sys_error");;
+let r6 = (try ignore (1 / (Array.length [||])); "" with Division_by_zero -> "div0");;
+let r7 = (try ignore ([|1|].(Array.length [|1|])); "" with Invalid_argument _ -> "bounds");;
+let r8 = (try failwith "boom" with Failure m -> m);;
+let r9 = (try assert false with Assert_failure _ -> "assert");;
+let r10 = (try ignore (Selfie.snap "/nonexistent/dir/x.img"); "" with Sys_error _ -> "snap error");;
+let bt = (try thrower () with _ -> Printexc.get_backtrace ());;
+print_endline ("backtrace: " ^ (if String.length bt > 0 then "present" else "empty"));;
+thrower ();;
+Not_found |> raise;;
+print_endline "session done";;

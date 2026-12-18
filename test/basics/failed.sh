@@ -13,29 +13,19 @@ test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG"
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-let v = "first";;
-Selfie.snap "$IMG";;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
 sum1=$(cksum < "$IMG")
 
-( trap '' XFSZ; ulimit -f 50000; hol_start > "$WORK/2.log" 2>&1 ) <<END
-$HOL_LOAD
-let v = "second";;
-Selfie.snap "$IMG";;
-END
+( trap '' XFSZ; ulimit -f 50000; hol_start > "$WORK/2.log" 2>&1 ) < "$(phrases 2)"
 check "$WORK/2.log" "File too large" "second snapshot fails (file size limit)"
 
 if [ "$(cksum < "$IMG")" = "$sum1" ]; then echo "  ok: first image unchanged"
 else echo "  FAIL: first image was overwritten by the failed snapshot"; fail=1; fi
 
-hol_restore "$IMG" > "$WORK/3.log" 2>&1 <<'END'
-print_endline ("v: " ^ v);;
-END
+hol_restore "$IMG" > "$WORK/3.log" 2>&1 < "$(phrases 3)"
 status $? "hol_restore (3.log)"
 check "$WORK/3.log" "v: first" "first image still resumes"
 

@@ -14,22 +14,12 @@ test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG" "$IMG.tmp"
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-let marker = ref "first";;
-Selfie.snap "$IMG";;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
 
-hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<END
-marker := "second";;
-Selfie.snap "$IMG";;
-Gc.compact ();;
-let th = ARITH_RULE \`5 + 5 = 10\`;;
-print_endline ("still running: " ^ !marker);;
-END
+hol_restore "$IMG" > "$WORK/2.log" 2>&1 < "$(phrases 2)"
 status $? "hol_restore (2.log)"
 noerrors "$WORK/2.log"
 check "$WORK/2.log" "bool = false" "checkpoint onto the running image"
@@ -37,9 +27,7 @@ check "$WORK/2.log" "|- 5 + 5 = 10" "running session works after it"
 check "$WORK/2.log" "still running: second" "session continues"
 [ ! -e "$IMG.tmp" ] && echo "  ok: no temporary file left" || { echo "  FAIL: $IMG.tmp left"; fail=1; }
 
-hol_restore "$IMG" > "$WORK/3.log" 2>&1 <<'END'
-print_endline ("marker: " ^ !marker);;
-END
+hol_restore "$IMG" > "$WORK/3.log" 2>&1 < "$(phrases 3)"
 status $? "hol_restore (3.log)"
 check "$WORK/3.log" "marker: second" "image now has the state of the second checkpoint"
 

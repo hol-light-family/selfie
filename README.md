@@ -186,7 +186,10 @@ one line per test (with `-v`, also the log of each failed test). A test is a scr
   `arm/proofs/base.ml` loaded. They need a checkout of s2n-bignum in
   `S2N_BIGNUM`, and are skipped without it.
 
-To add a test, add `test/<suite>/<topic>.sh` (see `test/lib.sh`). On macOS,
+To add a test, add `test/<suite>/<topic>.sh` (see `test/lib.sh`), and the
+phrases that it types into each HOL Light session `<n>` in
+`test/<suite>/<topic><n>.ml`, where `@NAME@` stands for the value of the
+shell variable `NAME` of the test (e.g. `@HOL_LOAD@`, `@IMG@`, `@WORK@`). On macOS,
 HOL Light must have been built with `HOLLIGHT_SELFIE`. On Linux, run the tests
 with the OCaml that HOL Light was built with: if HOL Light has no local opam
 switch, activate its switch first (`test/run.sh` stops if `ocamlc` and

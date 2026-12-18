@@ -15,18 +15,13 @@ IMG=$WORK/hol.img
 rm -f "$IMG"
 
 ( trap '' XFSZ; ulimit -s unlimited; ulimit -f 2000000
-  setarch "$(uname -m)" -R "$HOL/hol.sh" ) > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-Selfie.snap "$IMG";;
-END
+  setarch "$(uname -m)" -R "$HOL/hol.sh" ) > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start with an unlimited stack (1.log)"
 noerrors "$WORK/1.log"
 check "$WORK/1.log" "bool = false" "snapshot with an unlimited stack"
 [ -f "$IMG" ] && echo "  image: $(du -h "$IMG" | cut -f1)"
 
-hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<'END'
-let th = ARITH_RULE `2 + 2 = 4`;;
-END
+hol_restore "$IMG" > "$WORK/2.log" 2>&1 < "$(phrases 2)"
 status $? "hol_restore (2.log)"
 check "$WORK/2.log" "|- 2 + 2 = 4" "image resumes"
 rm -f "$IMG"

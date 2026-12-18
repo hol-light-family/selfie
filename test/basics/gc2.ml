@@ -1,0 +1,27 @@
+let alarms0 = !alarms;;
+let () = keep := []; wkeep := [||]; bas := []; small := [];;
+let () = Gc.full_major (); Gc.full_major ();;
+Printf.printf "finalised: %d, bigarrays collected: %d\n" !finalised !ba_collected;;
+let live = ref 0;;
+let () = for i = 0 to 999 do if Weak.check weak i then incr live done;;
+Printf.printf "weak live: %d\n" !live;;
+Printf.printf "alarm ran: %b\n" (!alarms > alarms0);;
+let () = garbage ();;
+let () = Gc.compact ();;
+let () = ignore (Gc.stat ());;
+let sum = Hashtbl.fold (fun _ (i, l) acc -> acc + i + List.length l) tbl 0;;
+Printf.printf "table: %d %d %b\n" (Hashtbl.length tbl) sum (Hashtbl.find tbl "123456" = (123456, [123456; 123457]));;
+Printf.printf "space_overhead: %d\n" (Gc.get ()).Gc.space_overhead;;
+let after = Gc.quick_stat ();;
+Printf.printf "collections: %b\n" (after.Gc.minor_collections > before.Gc.minor_collections && after.Gc.major_collections > before.Gc.major_collections);;
+(* finalisers and weak pointers set after the resume *)
+let n2 = ref 0;;
+let w2 = Weak.create 1;;
+let () = let v = ref 0 in Gc.finalise (fun _ -> incr n2) v; Weak.set w2 0 (Some (String.make 5 'x'));;
+let () = Gc.full_major ();;
+Printf.printf "new finaliser: %d, new weak: %b\n" !n2 (Weak.check w2 0);;
+let () = Gc.delete_alarm alarm;;
+let bigs = List.init 20 (fun _ -> Bigarray.Array1.create Bigarray.char Bigarray.c_layout 1_000_000);;
+let () = Gc.compact ();;
+let th = ARITH_RULE `6 * 7 = 42`;;
+print_endline "session done";;

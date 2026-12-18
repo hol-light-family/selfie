@@ -43,20 +43,12 @@ for f in selfie.o:selfie caml_snap.o:caml_snap; do
   fi
 done
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-#directory "$WORK/selfie";;
-#load "selfie.cma";;
-let v = "signed CFLAGS";;
-Selfie.snap "$IMG";;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 [ -f "$IMG" ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
 
-hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<'END'
-print_endline ("v: " ^ v);;
-let th = ARITH_RULE `2 * 21 = 42`;;
-END
+hol_restore "$IMG" > "$WORK/2.log" 2>&1 < "$(phrases 2)"
 st=$?
 status $st "hol_restore (2.log)"
 [ "$st" = 132 ] && echo "  (status 132 is SIGILL: a return address failed to authenticate)"

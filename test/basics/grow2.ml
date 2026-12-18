@@ -1,0 +1,10 @@
+let sum a = Array.fold_left (+) 0 a;;
+print_endline ("sum: " ^ string_of_int (sum big));;
+print_endline ("strings: " ^ string_of_int (List.length strs) ^ " " ^ List.nth strs 199_999);;
+let more = Array.init 10_000_000 (fun i -> 2 * i);;
+Gc.full_major ();;
+Gc.compact ();;
+print_endline ("sum after gc: " ^ string_of_int (sum big));;
+print_endline ("more: " ^ string_of_int (sum more));;
+print_endline ("strings after gc: " ^ List.nth strs 199_999);;
+let th = ARITH_RULE `7 * 6 = 42`;;

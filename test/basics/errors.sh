@@ -13,18 +13,7 @@ test_init "$@"
 IMG=$WORK/hol.img
 rm -f "$IMG"
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-let catch f = try ignore (f ()); "no exception" with
-  | Sys_error m -> "Sys_error: " ^ m
-  | Invalid_argument m -> "Invalid_argument: " ^ m;;
-print_endline ("dir: " ^ catch (fun () -> Selfie.snap "$WORK/no/such/dir/x.img"));;
-print_endline ("empty: " ^ catch (fun () -> Selfie.snap ""));;
-print_endline ("nul: " ^ catch (fun () -> Selfie.snap "a\000b"));;
-print_endline ("directory: " ^ catch (fun () -> Selfie.snap "$WORK"));;
-let v = "still here";;
-Selfie.snap "$IMG";;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 check "$WORK/1.log" "dir: Sys_error: selfie:" "missing directory: Sys_error"
@@ -40,9 +29,7 @@ else
   echo "  ok: no temporary file left"
 fi
 
-hol_restore "$IMG" > "$WORK/2.log" 2>&1 <<'END'
-print_endline ("v: " ^ v);;
-END
+hol_restore "$IMG" > "$WORK/2.log" 2>&1 < "$(phrases 2)"
 status $? "hol_restore (2.log)"
 check "$WORK/2.log" "v: still here" "image taken after the errors resumes"
 

@@ -16,13 +16,7 @@ rm -f plain.img fresh.img big.img
 : > plain.img; chmod 644 plain.img            # e.g. made by touch
 head -c 400M /dev/zero > big.img; chmod 755 big.img
 
-hol_start > "$WORK/1.log" 2>&1 <<END
-$HOL_LOAD
-let v = "checkpointed";;
-Selfie.snap "$WORK/plain.img";;
-Selfie.snap "$WORK/big.img";;
-Selfie.snap "$WORK/fresh.img";;
-END
+hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)"
 status $? "hol_start (1.log)"
 noerrors "$WORK/1.log"
 [ -f fresh.img ] || { echo "  FAIL: no image"; cat "$WORK/1.log"; exit 1; }
@@ -35,9 +29,7 @@ if [ "$big" -le $((fresh + 1048576)) ]; then echo "  ok: image over a larger fil
 else echo "  FAIL: image over a 400 MB file is $big bytes, a new one is $fresh"; fail=1; fi
 
 for f in plain big; do
-  hol_restore "$WORK/$f.img" > "$WORK/$f.log" 2>&1 <<'END'
-print_endline ("v: " ^ v);;
-END
+  hol_restore "$WORK/$f.img" > "$WORK/$f.log" 2>&1 < "$(phrases 2)"
   status $? "hol_restore $f.img ($f.log)"
   check "$WORK/$f.log" "v: checkpointed" "$f.img resumes"
 done

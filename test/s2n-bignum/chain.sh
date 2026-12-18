@@ -20,26 +20,14 @@ elapsed() { python3 -c "print('%.1f' % ($2 - $1))"; }
 rm -f "$WORK/base.img" "$WORK/second.img"
 
 echo "== 1. load base.ml and checkpoint"
-(cd "$S2N" && hol_start > "$WORK/1.log" 2>&1 <<END
-loadt "arm/proofs/base.ml";;
-let selfie_marker = ref "made before the checkpoint";;
-Selfie.snap "$WORK/base.img";;
-END
-)
+(cd "$S2N" && hol_start > "$WORK/1.log" 2>&1 < "$(phrases 1)")
 status $? "HOL Light"
 [ -f "$WORK/base.img" ] || { echo "  FAIL: no image"; exit 1; }
 
 echo "== 2. resume elsewhere, prove, checkpoint again"
 t0=$(now)
 (cd / && env -i HOME="$HOME" PATH="$PATH" SOME_NEW_VARIABLE=1 LINE_EDITOR=env \
-   "$HOL/hol.sh" -restore "$WORK/base.img" > "$WORK/2.log" 2>&1 <<END
-print_endline ("cwd: " ^ Sys.getcwd ());;
-print_endline ("env: " ^ Sys.getenv "SOME_NEW_VARIABLE");;
-loadt "arm/proofs/word_min.ml";;
-selfie_marker := "made after the first restore";;
-Selfie.snap "$WORK/second.img";;
-END
-)
+   "$HOL/hol.sh" -restore "$WORK/base.img" > "$WORK/2.log" 2>&1 < "$(phrases 2)")
 status $? "HOL Light"
 t1=$(now)
 echo "  resume + proof + checkpoint: $(elapsed $t0 $t1) s"
@@ -49,12 +37,7 @@ check "$WORK/2.log" "val WORD_MIN_SUBROUTINE_CORRECT : thm" "word_min.ml proved"
 check "$WORK/2.log" "bool = false" "second Selfie.snap returned false"
 
 echo "== 3. resume the second checkpoint"
-(cd "$S2N" && hol_restore "$WORK/second.img" > "$WORK/3.log" 2>&1 <<'END'
-print_endline ("marker: " ^ !selfie_marker);;
-WORD_MIN_SUBROUTINE_CORRECT;;
-loadt "arm/proofs/word_ctz.ml";;
-END
-)
+(cd "$S2N" && hol_restore "$WORK/second.img" > "$WORK/3.log" 2>&1 < "$(phrases 3)")
 status $? "HOL Light"
 check "$WORK/3.log" "marker: made after the first restore" "state of the second checkpoint"
 check "$WORK/3.log" "val WORD_CTZ_SUBROUTINE_CORRECT : thm" "word_ctz.ml proved"
